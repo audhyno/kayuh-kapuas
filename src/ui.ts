@@ -1,10 +1,9 @@
 import { WINDOW, TEMPO, type Boat, type Side, type Timing } from './sim/boat.ts';
 import type { Race } from './sim/race.ts';
-import { LENGTH, PLACES, latitude } from './sim/river.ts';
+import { LENGTH, PLACES, course, latitude } from './sim/river.ts';
+import { $, replay } from './dom.ts';
 import { clock, latitudeText } from './text.ts';
-import { TEAMS } from './world/sampan.ts';
-
-export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+import type { Look } from './world/sampan.ts';
 
 const GILLS = 5;
 const WORDS: Record<Timing, string> = { awal: 'Terlalu cepat', pas: 'Pas', telat: '' };
@@ -21,12 +20,6 @@ export class Hud {
   private readonly pips = [...$('tenaga').children] as HTMLElement[];
 
   constructor() {
-    const rail = $('mistar');
-    rail.append(...[...PLACES.map((p) => p.at / LENGTH), 1].map((x) => {
-      const tick = document.createElement('i');
-      tick.style.left = `${x * 100}%`;
-      return tick;
-    }));
     const meter = $('irama');
     for (let i = -GILLS; i <= GILLS; i++) {
       if (!i) continue;
@@ -41,16 +34,24 @@ export class Hud {
     return true;
   }
 
-  show(race: Race, ghost: boolean) {
+  /** `crew`: looks of the other boats. */
+  show(race: Race, ghost: boolean, crew: Look[]) {
     this.root.hidden = false;
     this.seen.clear();
     const rail = $('mistar');
-    this.marks.forEach((m) => m.remove());
+    rail.replaceChildren(...[...PLACES.map((p) => p.at / LENGTH), 1].map((x) => {
+      const tick = document.createElement('i');
+      tick.style.left = `${x * 100}%`;
+      return tick;
+    }));
+    $('dari').textContent = `dari ${race.boats.length}`;
+    $('dari').hidden = $('posisi').hidden = race.boats.length < 2;
     this.marks = race.boats.map((_, i) => {
       const m = document.createElement('b');
-      if (i) m.style.setProperty('--warna', ['', '#e0503f', '#f3ecd8', '#c98bbb', '#6fb3d6'][i]);
+      // Dark hulls would vanish on the dark rail, so those show their trim.
+      if (i) m.style.setProperty('--warna', dark(crew[i - 1].hull) ? crew[i - 1].trim : crew[i - 1].hull);
       else m.className = 'kamu';
-      m.title = TEAMS[i].name;
+      if (i) m.title = crew[i - 1].name;
       return m;
     });
     if (ghost) {
@@ -71,7 +72,8 @@ export class Hud {
 
   update(race: Race, ghostAt: number | null) {
     const me = race.player;
-    const [text, half] = latitudeText(Math.min(latitude(me.s), 0));
+    // On the way to the equator the latitude counts down to zero; elsewhere the metres do.
+    const [text, half] = course.id === 'kapuas' ? latitudeText(Math.min(latitude(me.s), 0)) : [`${Math.max(0, Math.ceil((LENGTH - me.s) / 5) * 5)} m`, `lagi ke ${course.goal}`];
     if (this.changed('lintang', text)) $('lintang').textContent = text;
     if (this.changed('belahan', half)) $('belahan').textContent = half;
     const time = clock(Math.floor(Math.max(0, race.time) * 100), 1);
@@ -171,8 +173,7 @@ export class Hud {
   }
 }
 
-function replay(el: HTMLElement, name: string) {
-  el.classList.remove(name);
-  void el.offsetWidth;
-  el.classList.add(name);
-}
+const dark = (color: string) => {
+  const n = parseInt(color.slice(1), 16);
+  return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 < 88;
+};

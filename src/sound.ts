@@ -9,11 +9,15 @@ const ROOTS = [0, 0, 4, 3, 0, 1, 3, 0];
 /** All sounds are made on the spot: water, frame drum, kettles, gambus, gong, log cannons and the crowd. */
 export class Sound {
   on = true;
+  /** The band that follows the strokes. */
+  music = true;
   private context: AudioContext | null = null;
   private out!: GainNode;
   private noise!: AudioBuffer;
   private flow: GainNode | null = null;
   private crowd: GainNode | null = null;
+  private rain: GainNode | null = null;
+  private crickets: GainNode | null = null;
   private note = 0;
   private strings: { buffer: AudioBuffer; rate: number }[] = [];
   private beats = 0;
@@ -42,6 +46,40 @@ export class Sound {
     this.strings = SCALE.map((f) => this.string(f / 2));
     this.flow = this.loop(520, 0.7, 'lowpass');
     this.crowd = this.loop(1150, 1.1, 'bandpass');
+    this.rain = this.loop(3200, 0.35, 'bandpass');
+    this.crickets = this.chirp();
+  }
+
+  /** Crickets: a high tone that opens and closes many times a second, in waves. */
+  private chirp(): GainNode {
+    const c = this.context!;
+    const out = c.createGain();
+    out.gain.value = 0;
+    for (const [f, beat, wave, pan] of [[4180, 17, 0.9, -0.5], [4630, 21, 0.63, 0.5]]) {
+      const tone = c.createOscillator();
+      tone.frequency.value = f;
+      const quick = c.createGain();
+      quick.gain.value = 0.5;
+      const lfo = c.createOscillator();
+      lfo.frequency.value = beat;
+      const slow = c.createGain();
+      slow.gain.value = 0.5;
+      const swell = c.createOscillator();
+      swell.type = 'square';
+      swell.frequency.value = wave;
+      const depth = c.createGain();
+      depth.gain.value = 0.5;
+      const depth2 = c.createGain();
+      depth2.gain.value = 0.5;
+      lfo.connect(depth).connect(quick.gain);
+      swell.connect(depth2).connect(slow.gain);
+      const p = c.createStereoPanner();
+      p.pan.value = pan;
+      tone.connect(quick).connect(slow).connect(p).connect(out);
+      for (const o of [tone, lfo, swell]) o.start();
+    }
+    out.connect(this.out);
+    return out;
   }
 
   /** A plucked string: a burst of noise that goes round and round and loses its edge. */
@@ -101,13 +139,15 @@ export class Sound {
   }
 
   /** Rush of water with speed, and people where they stand along the bank. */
-  around(speed: number, people: number) {
+  around(speed: number, people: number, rain = 0, night = 0) {
     if (!this.context) return;
     const t = this.context.currentTime;
     this.flow!.gain.setTargetAtTime(0.02 + Math.min(1, speed / 11) * 0.1, t, 0.3);
     const wave = 0.75 + 0.25 * Math.sin(t * 5.3) * Math.sin(t * 1.7);
     this.joy *= 0.985;
     this.crowd!.gain.setTargetAtTime((people * 0.085 + this.joy * 0.07) * wave, t, 0.25);
+    this.rain!.gain.setTargetAtTime(rain * 0.075, t, 0.6);
+    this.crickets!.gain.setTargetAtTime(night * 0.011 * (1 - people * 0.7), t, 0.8);
   }
 
   private burst(at: number, seconds: number, volume: number, from: number, to: number, type: BiquadFilterType = 'bandpass', q = 0.8, pan = 0) {
@@ -174,7 +214,7 @@ export class Sound {
       this.tone(t, 0.16, 0.26 + rhythm * 0.14, 215, 172, 'sine');
       this.burst(t, 0.06, 0.13, 2600, 1700);
     }
-    if (timing !== 'pas') return;
+    if (timing !== 'pas' || !this.music) return;
     const root = ROOTS[Math.floor(this.beats / 4) % ROOTS.length];
     this.pluck(t, root, 0.26 + rhythm * 0.12, -0.15);
     if (rhythm > 0.3) {
@@ -192,6 +232,34 @@ export class Sound {
       this.tone(t + beat / 2, 0.1, 0.1, 240, 200);
     }
     if (rhythm > 0.85) this.burst(t + beat / 4, 0.035, 0.05, 6800, 6000, 'highpass');
+  }
+
+  thunder() {
+    if (!this.context) return;
+    const t = this.context.currentTime + 0.5 + Math.random() * 1.4;
+    this.burst(t, 2.8, 0.34, 190, 48, 'lowpass', 0.5);
+    this.burst(t + 0.35, 2.2, 0.2, 120, 40, 'lowpass', 0.5);
+  }
+
+  /** A rocket opens, or a string of firecrackers. */
+  pop(small: boolean) {
+    if (!this.context) return;
+    const t = this.context.currentTime + (small ? 0 : 0.22);
+    this.burst(t, small ? 0.09 : 0.5, small ? 0.2 : 0.3, small ? 2600 : 1400, small ? 900 : 160, 'lowpass', 0.6, Math.random() - 0.5);
+    if (!small) for (let i = 0; i < 6; i++) this.burst(t + 0.25 + Math.random() * 0.6, 0.05, 0.05, 5200, 3800, 'highpass', 0.8, Math.random() - 0.5);
+  }
+
+  /** A button. */
+  tap() {
+    if (!this.context) return;
+    this.tone(this.context.currentTime, 0.07, 0.09, 330, 250, 'triangle');
+  }
+
+  /** Something was earned: a star, a medal, a new coat. */
+  prize(step = 0) {
+    if (!this.context) return;
+    const t = this.context.currentTime;
+    [3, 5, 7].forEach((s, i) => this.kettle(t + i * 0.07, Math.min(7, s + (step % 2)), 0.13));
   }
 
   /** One orange; a row of them climbs the scale. */

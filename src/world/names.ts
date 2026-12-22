@@ -13,6 +13,9 @@ export function plate(team: Team): THREE.Sprite {
   const draw = () => {
     g.clearRect(0, 0, 384, 96);
     g.font = '700 60px "League Spartan Variable", "Arial Narrow", sans-serif';
+    // Long names of players get smaller letters.
+    const full = g.measureText(team.name).width;
+    if (full > 324) g.font = `700 ${Math.floor((60 * 324) / full)}px "League Spartan Variable", "Arial Narrow", sans-serif`;
     const wide = Math.min(372, g.measureText(team.name).width + 48);
     g.fillStyle = team.hull;
     g.fillRect(192 - wide / 2, 6, wide, 72);

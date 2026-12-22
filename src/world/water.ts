@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AFTER, BEFORE, LENGTH, crossCurrent, current, slice, thalweg } from '../sim/river.ts';
+import { AFTER, BEFORE, LENGTH, course, crossCurrent, current, slice, thalweg } from '../sim/river.ts';
 import { inset } from './shore.ts';
 import { SKY_GLSL, sky } from './light.ts';
 
@@ -56,7 +56,7 @@ export class Water {
   constructor() {
     this.material = new THREE.ShaderMaterial({
       lights: true,
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), uMirror: { value: null }, uMatrix: { value: this.matrix }, uHasMirror: { value: 0 }, uLine: { value: LENGTH } },
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), uMirror: { value: null }, uMatrix: { value: this.matrix }, uHasMirror: { value: 0 }, uLine: { value: LENGTH }, uWide: { value: 6.5 }, uGold: { value: 1 } },
       vertexShader: `
         attribute vec3 river;
         attribute vec3 flow;
@@ -87,6 +87,8 @@ export class Water {
         uniform sampler2D uMirror;
         uniform float uHasMirror;
         uniform float uLine;
+        uniform float uWide;
+        uniform float uGold;
         #include <common>
         #include <packing>
         #include <lights_pars_begin>
@@ -102,6 +104,16 @@ export class Water {
           float a = h2(i), b = h2(i + vec2(1, 0)), c = h2(i + vec2(0, 1)), d = h2(i + vec2(1, 1));
           return vec3(a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y, du * (vec2(b - a, c - a) + (a - b - c + d) * u.yx));
         }
+        // Rings of falling drops, as a slope.
+        vec2 drops(vec2 p) {
+          vec2 i = floor(p), f = fract(p) - 0.5;
+          float h = h2(i);
+          float t = fract(uTime * 1.3 + h * 7.0);
+          vec2 q = f - (vec2(h2(i + 3.1), h2(i + 7.7)) - 0.5) * 0.45;
+          float r = length(q);
+          float w = r - t * 0.4;
+          return q / max(r, 0.001) * sin(w * 46.0) * smoothstep(0.07, 0.0, abs(w)) * (1.0 - t);
+        }
         void main() {
           vec3 ray = vWorld - cameraPosition;
           float dist = length(ray);
@@ -113,6 +125,7 @@ export class Water {
           slope += wave(vec2(run * 0.62 + 7.0, d * 0.27 - uTime * 0.21)).yz * vec2(0.62, 0.27) * 0.16;
           float near = 1.0 / (1.0 + dist * dist * 0.0009);
           slope += wave(vec2(run * 1.9 - uTime * 0.6, d * 0.8 + uTime * 0.33)).yz * vec2(1.9, 0.8) * 0.045 * near;
+          if (uRain > 0.0) slope += (drops(vWorld.xz * 1.5) + drops(vWorld.xz * 2.7 + 9.0)) * uRain * 0.42 * smoothstep(46.0, 8.0, dist);
           float ch = cos(vFlow.y), sh = sin(vFlow.y);
           vec3 n = normalize(vec3(-(slope.x * sh + slope.y * ch), 1.0, -(-slope.x * ch + slope.y * sh)));
           // Far away the surface smooths out instead of flickering.
@@ -153,10 +166,10 @@ export class Water {
           flake = mix(flake, wave(vec2(run * 1.1, d * 0.42)).x, smoothstep(30.0, 90.0, dist));
           float low = 1.0 - smoothstep(0.12, 0.5, uSun.y);
           spark = max(spark * mix(0.3, 0.8, low), path * smoothstep(mix(0.7, 0.6, low), mix(0.76, 0.66, low), flake + n.z * 0.12) * (1.0 - facing) * smoothstep(3.0, 16.0, dist) * mix(0.55, 1.2, low));
-          c += uSunColor * smoothstep(0.16, 0.5, spark) * uSunLight * 0.42 * mix(0.35, 1.0, light);
+          c += uSunColor * smoothstep(0.16, 0.5, spark) * uSunLight * mix(0.42, 0.5, uNight) * (1.0 - 0.75 * uRain) * mix(0.35, 1.0, light);
 
           // Fast water shows as long pale threads that run along with it.
-          float off = (d - vFlow.x) / 6.5;
+          float off = (d - vFlow.x) / uWide;
           float strong = exp(-off * off);
           float speed = 3.4;
           float along = s - uTime * speed;
@@ -170,12 +183,13 @@ export class Water {
           foam = max(foam, (1.0 - smoothstep(0.32, 0.42, abs(lap - 0.75))) * 0.55);
           c = mix(c, mix(uLow, vec3(1.0), 0.25) * (0.5 + 0.5 * light), foam * 0.6);
 
-          // The equator, drawn on the water.
+          // The finish line, drawn on the water. On the equator it is gold.
           float line = abs(s - uLine + slope.x * 1.6);
           float dash = step(0.36, fract(d / 3.2 + 0.18));
           float mark = (1.0 - smoothstep(0.5, 0.62, line)) * dash;
-          c = mix(c, vec3(1.0, 0.68, 0.1) * 1.35, mark * 0.95);
-          c += vec3(1.0, 0.5, 0.08) * exp(-line * 0.42) * 0.34;
+          vec3 ink = mix(vec3(1.0, 0.34, 0.2), vec3(1.0, 0.68, 0.1), uGold);
+          c = mix(c, ink * 1.35, mark * 0.95);
+          c += ink * vec3(1.0, 0.74, 0.8) * exp(-line * 0.42) * 0.34;
 
           c = withHaze(c, vWorld, cameraPosition);
           gl_FragColor = vec4(c, 1.0);
@@ -191,6 +205,15 @@ export class Water {
     this.mesh.renderOrder = 0.6;
     this.mesh.frustumCulled = false;
     this.mesh.layers.set(ABOVE);
+  }
+
+  /** Follows the river that is set now. */
+  lay() {
+    this.mesh.geometry.dispose();
+    this.mesh.geometry = ribbon();
+    this.material.uniforms.uLine.value = LENGTH;
+    this.material.uniforms.uWide.value = course.stream.wide;
+    this.material.uniforms.uGold.value = course.id === 'parit' ? 0 : 1;
   }
 
   /** Size of the mirror image as a part of the picture, 0 to turn it off. */

@@ -1,11 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp, smooth } from '../sim/math.ts';
-import { FINAL_HEADING } from '../sim/river.ts';
 
-/**
- * The race starts in the late afternoon and ends as the sun touches the horizon.
- * The river runs north-west there, so the setting sun really stands ahead.
- */
 interface Hour {
   at: number;
   elevation: number;
@@ -22,7 +17,8 @@ interface Hour {
   dusk: number;
 }
 
-const HOURS: Hour[] = [
+/** The race starts in the late afternoon and ends as the sun touches the horizon, straight ahead. */
+const SENJA: Hour[] = [
   { at: 0, elevation: 25, top: '#2f8a9c', mid: '#8fcdbf', low: '#f8e6ae', glow: '#ffdf94', sun: '#ffe7ae', strength: 3.1, above: '#a9d6d6', below: '#a2794c', ambient: 1.75, haze: 0.0034, dusk: 0 },
   { at: 0.42, elevation: 13, top: '#2b7391', mid: '#a9c9a8', low: '#fcd583', glow: '#ffb44e', sun: '#ffce7a', strength: 3.2, above: '#9cbfcb', below: '#a0703f', ambient: 1.6, haze: 0.0037, dusk: 0 },
   { at: 0.7, elevation: 6.2, top: '#2b578a', mid: '#dfa27c', low: '#ffb250', glow: '#ff8a30', sun: '#ffa552', strength: 3.1, above: '#93a3c4', below: '#96603c', ambient: 1.5, haze: 0.004, dusk: 0.25 },
@@ -31,8 +27,44 @@ const HOURS: Hour[] = [
   { at: 1.12, elevation: -0.7, top: '#172350', mid: '#6d4180', low: '#e8663f', glow: '#f23f22', sun: '#e8532e', strength: 0.7, above: '#5a61a0', below: '#4f3750', ambient: 1.3, haze: 0.0042, dusk: 1 },
 ];
 
-/** Direction in which the sun goes down, a little left of the last straight. */
-export const SUN_HEADING = FINAL_HEADING - 0.085;
+/** Mist lies on the river at sunrise and lifts a little on the way. */
+const PAGI: Hour[] = [
+  { at: 0, elevation: 5, top: '#4f8fa8', mid: '#b9cfc4', low: '#ffd9b0', glow: '#ffb27a', sun: '#ffc48a', strength: 2.3, above: '#b4cbd6', below: '#8d7a5e', ambient: 1.9, haze: 0.0072, dusk: 0.3 },
+  { at: 0.4, elevation: 11, top: '#4b9db3', mid: '#bfdccb', low: '#ffe6b8', glow: '#ffd08c', sun: '#ffdca0', strength: 2.8, above: '#b9d6dc', below: '#9a8258', ambient: 1.85, haze: 0.0061, dusk: 0 },
+  { at: 1, elevation: 21, top: '#3c9bb8', mid: '#a5d9d2', low: '#fff0c8', glow: '#ffe6a8', sun: '#fff0c4', strength: 3.2, above: '#b3dbe0', below: '#a3875a', ambient: 1.8, haze: 0.0046, dusk: 0 },
+  { at: 1.12, elevation: 22, top: '#3c9bb8', mid: '#a5d9d2', low: '#fff0c8', glow: '#ffe6a8', sun: '#fff0c4', strength: 3.2, above: '#b3dbe0', below: '#a3875a', ambient: 1.8, haze: 0.0044, dusk: 0 },
+];
+
+/** Tropical rain: low clouds, green light, lamps on. It clears up towards the finish. */
+const HUJAN: Hour[] = [
+  { at: 0, elevation: 38, top: '#3f5f68', mid: '#6f8f8e', low: '#a9bcae', glow: '#b9c7ae', sun: '#d8e2cf', strength: 0.95, above: '#9db7ba', below: '#6f6a52', ambient: 1.95, haze: 0.0058, dusk: 0.55 },
+  { at: 0.6, elevation: 34, top: '#385660', mid: '#64868a', low: '#9db3ab', glow: '#b3c2a6', sun: '#d2dcc6', strength: 0.85, above: '#94b0b6', below: '#6a654e', ambient: 1.95, haze: 0.0064, dusk: 0.7 },
+  { at: 1, elevation: 16, top: '#40626f', mid: '#8a9f98', low: '#dcc9a0', glow: '#ffcf86', sun: '#ffe0a4', strength: 1.7, above: '#9fb6bb', below: '#7c6a4c', ambient: 1.85, haze: 0.005, dusk: 0.6 },
+  { at: 1.12, elevation: 15, top: '#40626f', mid: '#8a9f98', low: '#dcc9a0', glow: '#ffcf86', sun: '#ffe0a4', strength: 1.8, above: '#9fb6bb', below: '#7c6a4c', ambient: 1.85, haze: 0.0048, dusk: 0.6 },
+];
+
+/** A clear night with a full moon. */
+const MALAM: Hour[] = [
+  { at: 0, elevation: 17, top: '#0b1a3e', mid: '#1f3a69', low: '#54588c', glow: '#8b7fae', sun: '#c3d2ff', strength: 1.5, above: '#6277b8', below: '#4a3a4e', ambient: 1.85, haze: 0.0038, dusk: 1 },
+  { at: 1, elevation: 23, top: '#081536', mid: '#1a3360', low: '#494f85', glow: '#7d78ab', sun: '#cbd8ff', strength: 1.6, above: '#5c72b4', below: '#463850', ambient: 1.85, haze: 0.0036, dusk: 1 },
+  { at: 1.12, elevation: 23, top: '#081536', mid: '#1a3360', low: '#494f85', glow: '#7d78ab', sun: '#cbd8ff', strength: 1.6, above: '#5c72b4', below: '#463850', ambient: 1.85, haze: 0.0036, dusk: 1 },
+];
+
+/** `side`: how far the sun or moon stands from the last straight. `poster`: hour, side and height of it behind the title. */
+interface Mood {
+  hours: Hour[];
+  side: number;
+  poster: { hour: number; side: number; lift: number };
+  night: number;
+  rain: number;
+}
+/** In the order of WEATHERS. */
+export const MOODS: Mood[] = [
+  { hours: SENJA, side: -0.085, poster: { hour: 0.72, side: -0.13, lift: 2.4 }, night: 0, rain: 0 },
+  { hours: PAGI, side: 0.5, poster: { hour: 0.12, side: -0.16, lift: 3 }, night: 0, rain: 0 },
+  { hours: HUJAN, side: 0.3, poster: { hour: 0.3, side: 0.5, lift: 0 }, night: 0, rain: 1 },
+  { hours: MALAM, side: 0.16, poster: { hour: 0.2, side: -0.17, lift: -2 }, night: 1, rain: 0 },
+];
 
 const color = (v = '#000') => ({ value: new THREE.Color(v) });
 
@@ -48,6 +80,11 @@ export const sky = {
   uSunLight: { value: 1 },
   uHaze: { value: 0.003 },
   uDusk: { value: 0 },
+  /** 1 when the moon shines instead of the sun. */
+  uNight: { value: 0 },
+  uRain: { value: 0 },
+  /** Lightning. */
+  uFlash: { value: 0 },
 };
 
 export const SKY_GLSL = /* glsl */ `
@@ -61,6 +98,9 @@ uniform vec3 uSunColor;
 uniform float uSunLight;
 uniform float uHaze;
 uniform float uDusk;
+uniform float uNight;
+uniform float uRain;
+uniform float uFlash;
 
 vec3 skyColor(vec3 dir) {
   float y = max(dir.y, 0.0);
@@ -72,7 +112,7 @@ vec3 skyColor(vec3 dir) {
   c = mix(c, uGlow, pow(side, 5.0) * exp(-y * 6.5) * 0.85);
   // The sky opposite of the sun turns cooler.
   c = mix(c, mix(uMid, uTop, 0.45), (1.0 - smoothstep(-0.9, 0.35, dot(f, g))) * 0.45 * exp(-y * 3.0));
-  return c;
+  return c + vec3(0.34, 0.4, 0.5) * uFlash;
 }
 
 vec3 withHaze(vec3 c, vec3 world, vec3 eye) {
@@ -123,8 +163,27 @@ export class Light {
     c.updateProjectionMatrix();
   }
 
-  /** Sets the hour from the progress of the race: 0 at the start, 1 on the equator. */
-  set(progress: number, time: number, heading = SUN_HEADING, lift = 0) {
+  private flash = 0;
+  private nextFlash = 0;
+  /** Called when lightning strikes, so that thunder can follow. */
+  onFlash: () => void = () => {};
+
+  /** Sets the hour from the progress of the race: 0 at the start, 1 at the finish. */
+  set(weather: number, progress: number, time: number, heading: number, lift = 0, calm = false) {
+    const mood = MOODS[weather];
+    const HOURS = mood.hours;
+    sky.uNight.value = mood.night;
+    sky.uRain.value = mood.rain;
+    if (mood.rain && time > this.nextFlash) {
+      if (this.nextFlash) {
+        this.flash = time;
+        this.onFlash();
+      }
+      this.nextFlash = time + 9 + Math.random() * 14;
+    }
+    // A soft glow in the clouds, never a hard flicker.
+    const since = time - this.flash;
+    sky.uFlash.value = mood.rain && this.flash && since < 1.4 && !calm ? Math.min(1, since * 7) * Math.exp(-since * 3.4) * 0.75 : 0;
     const p = clamp(progress, 0, HOURS[HOURS.length - 1].at);
     let i = 0;
     while (i < HOURS.length - 2 && p > HOURS[i + 1].at) i++;
@@ -146,7 +205,7 @@ export class Light {
     this.sun.intensity = sky.uSunLight.value;
     mix(this.ambient.color, x.above, y.above, t);
     mix(this.ambient.groundColor, x.below, y.below, t);
-    this.ambient.intensity = lerp(x.ambient, y.ambient, t);
+    this.ambient.intensity = lerp(x.ambient, y.ambient, t) + sky.uFlash.value * 1.6;
   }
 
   /** Keeps the shadows around what the camera sees, in steps of whole texels so they do not crawl. */

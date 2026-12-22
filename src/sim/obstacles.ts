@@ -1,7 +1,8 @@
-import { clamp, random } from './math.ts';
-import { LENGTH, at, front, island, slice, type Contact } from './river.ts';
+import { clamp, cos, hypot, random, sin } from './math.ts';
+import type { Layout } from './courses.ts';
+import { LENGTH, PARIT, at, course, front, island, shore, slice, type Contact } from './river.ts';
 
-export type Kind = 'tiang' | 'kayu' | 'eceng' | 'feri' | 'tongkang' | 'kargo' | 'wisata' | 'bandong' | 'klotok' | 'keramba' | 'lanting' | 'tambat';
+export type Kind = 'tiang' | 'kayu' | 'eceng' | 'feri' | 'tongkang' | 'kargo' | 'wisata' | 'bandong' | 'klotok' | 'rakit' | 'keramba' | 'lanting' | 'tambat';
 
 export interface Obstacle {
   kind: Kind;
@@ -27,26 +28,7 @@ export interface Obstacle {
 }
 
 export const FERRY = { reach: 17.5, period: 30 };
-export const PIERS = [-12.5, 12.5];
-
-const LOGS: [number, number, number][] = [
-  [96, -1, 0.9], [262, -3, -0.7], [418, -3, 0.5], [488, -2, -1.1],
-  [640, -6, 0.8], [772, -7, -0.6], [842, 0, 1.2], [958, 4, 0.4], [1032, 1, -0.9], [1112, -3, 1.0],
-];
-const WEEDS: [number, number, number][] = [
-  [196, 9, 3.6], [300, -12, 3.4], [398, 10, 3.4], [446, -13, 3.2], [534, -7, 3.4],
-  [604, 20, 4.2], [742, -11, 3.4], [812, 12, 3.6], [928, 10, 3.6], [1000, 14, 3.4], [1072, -9, 3], [1146, 10, 3.4],
-];
-/** River traffic: kind, where it starts, metres to the right, metres per second. */
-const TRAFFIC: [Kind, number, number, number][] = [
-  // A cargo houseboat on its way up to Sanggau, met around the great mosque.
-  ['bandong', 540, 4, -2.6],
-  // One going down, caught up with after the harbour.
-  ['bandong', 472, 9, 4.6],
-  // Water taxis.
-  ['klotok', 505, -7.6, -3.4],
-  ['klotok', 1590, -12, -4.2],
-];
+const SHIPS = { bandong: { long: 8.6, wide: 1.9, nose: 3.6 }, klotok: { long: 4.4, wide: 0.7, nose: 2 }, rakit: { long: 9, wide: 2, nose: 0 } };
 
 /** Which side, and how far along: moored against the boardwalk, two to a gap at most. */
 function moored(rnd: () => number): { s: number; side: -1 | 1; turn: number }[] {
@@ -54,50 +36,147 @@ function moored(rnd: () => number): { s: number; side: -1 | 1; turn: number }[] 
   for (const side of [-1, 1] as const) {
     for (let s = 62; s < LENGTH + 120; s += 15 + rnd() * 17) {
       const clear = [-5, 0, 5].every((o) => front(s + o, side) === 'gertak');
-      if (!clear || Math.abs(s - 150) < 12) continue;
+      if (!clear || (course.bridge && Math.abs(s - course.bridge) < 12) || course.gertak.some((g) => Math.abs(s - g) < 5)) continue;
       list.push({ s, side, turn: rnd() < 0.5 ? 0 : Math.PI });
     }
   }
   return list;
 }
 
-/** Everything in the water that can be hit. The same for everyone in every race. */
-export function makeObstacles(): Obstacle[] {
-  const rnd = random(1771);
-  const list: Obstacle[] = [];
-  const base = { turn: 0, speed: 0, loose: false, soft: false, aside: false, round: 0.1, nose: 0 };
-  for (const d of PIERS) list.push({ ...base, kind: 'tiang', s: 150, d, long: 5.6, wide: 2.7, round: 0.4, seed: rnd() });
-  for (const [s, d, turn] of LOGS) list.push({ ...base, kind: 'kayu', s, d, turn, long: 2.15, wide: 0, round: 0.5, speed: 0.2, loose: true, seed: rnd() });
-  for (const [s, d, radius] of WEEDS) list.push({ ...base, kind: 'eceng', s, d, long: 0, wide: 0, round: radius, speed: 0.25, loose: true, soft: true, seed: rnd() });
-  for (const [kind, s, d, speed] of TRAFFIC) {
-    const big = kind === 'bandong';
-    list.push({ ...base, kind, s, d, turn: speed < 0 ? Math.PI : 0, long: big ? 8.6 : 4.4, wide: big ? 1.9 : 0.7, round: 0.35, nose: big ? 3.6 : 2, speed, seed: rnd() });
-  }
-  list.push({ ...base, kind: 'feri', s: 700, d: 0, turn: Math.PI / 2, long: 9.7, wide: 2.4, round: 0.8, seed: rnd() });
+const BASE = { turn: 0, speed: 0, loose: false, soft: false, aside: false, round: 0.1, nose: 0 };
 
-  // Things that lie along the banks. `off` is the distance from the bank to their middle.
-  const along = (kind: Kind, s: number, side: -1 | 1, off: number, long: number, wide: number, nose = 0) => {
+/** Everything that is on this river in every race: piers, ships, the ferry and what lies along the banks. */
+function always(rnd: () => number): Obstacle[] {
+  const list: Obstacle[] = [];
+  for (const d of course.piers) list.push({ ...BASE, kind: 'tiang', s: course.bridge!, d, long: 5.6, wide: 2.7, round: 0.4, seed: rnd() });
+  for (const [kind, s, d, speed] of course.traffic) list.push({ ...BASE, kind, s, d, turn: speed < 0 ? Math.PI : 0, ...SHIPS[kind], round: 0.35, speed, seed: rnd() });
+  if (course.ferry) list.push({ ...BASE, kind: 'feri', s: course.ferry, d: 0, turn: Math.PI / 2, long: 9.7, wide: 2.4, round: 0.8, seed: rnd() });
+  for (const [kind, s, side, off, long, wide, nose] of course.moored) {
     const c = slice(s);
-    list.push({ ...base, kind, s, d: side * ((side < 0 ? c.left : c.right) - off), long, wide, nose, aside: true, seed: rnd() });
-  };
-  // No gaps behind them that a sampan could get wedged in.
-  along('kargo', 858, -1, 5.4, 28.6, 4.9, 15);
-  along('tongkang', 915, -1, 3.4, 10.6, 3.1);
-  along('bandong', 814, -1, 2.6, 8.8, 2.15, 3.6);
-  along('wisata', 552, -1, 2.2, 6.5, 1.8, 3);
-  along('keramba', 232, 1, 3.8, 5.2, 3.5);
-  along('keramba', 756, 1, 3.8, 5.2, 3.5);
-  along('keramba', 1158, -1, 3.8, 5.2, 3.5);
-  along('lanting', 214, -1, 3.1, 4, 2.8);
-  along('lanting', 286, -1, 3.1, 4, 2.8);
-  along('lanting', 800, 1, 3.1, 4, 2.8);
+    list.push({ ...BASE, kind, s, d: side * ((side < 0 ? c.left : c.right) - off), long, wide, nose, aside: true, seed: rnd() });
+  }
   const taken = list.filter((o) => o.aside);
   for (const m of moored(rnd)) {
     const c = slice(m.s);
     const d = m.side * ((m.side < 0 ? c.left : c.right) - 0.72);
     if (taken.some((o) => Math.sign(o.d) === m.side && Math.abs(o.s - m.s) < o.long + 5)) continue;
-    list.push({ ...base, kind: 'tambat', s: m.s, d, turn: m.turn, long: 2.5, wide: 0.42, aside: true, seed: rnd() });
+    list.push({ ...BASE, kind: 'tambat', s: m.s, d, turn: m.turn, long: 2.5, wide: 0.42, aside: true, seed: rnd() });
   }
+  return list;
+}
+
+const log = (s: number, d: number, turn: number, seed: number): Obstacle => ({ ...BASE, kind: 'kayu', s, d, turn, long: 2.15, wide: 0, round: 0.5, speed: 0.2, loose: true, seed });
+const weed = (s: number, d: number, radius: number, seed: number): Obstacle => ({ ...BASE, kind: 'eceng', s, d, long: 0, wide: 0, round: radius, speed: 0.25, loose: true, soft: true, seed });
+
+/** Distance between two things, measured from a few points along the first. */
+function apart(a: Obstacle, p: Pose, b: Obstacle, q: Pose): number {
+  let least = Infinity;
+  for (let i = -2; i <= 2; i++) {
+    const f = (i / 2) * a.long;
+    least = Math.min(least, gap(b, q, p.x + sin(p.h) * f, p.z - cos(p.h) * f, a.round + a.wide));
+  }
+  return least;
+}
+
+/** Strews logs, plants and oranges so that every layout can be raced: nothing lies in the way of ships, and there is always a way through. */
+function chance(seed: number, fixed: Obstacle[]): Layout {
+  const rnd = random(seed * 131 + 17);
+  const out: Layout = { logs: [], weeds: [], rows: [], drinks: [] };
+  const still = fixed.filter((o) => Math.abs(o.speed) < 1 && o.kind !== 'feri');
+  const moving = fixed.filter((o) => Math.abs(o.speed) >= 1 || o.kind === 'feri');
+  const poses = still.map((o) => ({ o, p: locateObstacle(o, 0) }));
+  const room = (s: number) => {
+    const c = slice(s);
+    return Math.min(c.left, c.right, 24);
+  };
+  const free = (s: number, d: number, radius: number) => {
+    const w = at(s, d);
+    return !shore(w.x, w.z, s, radius) && poses.every(({ o, p }) => Math.abs(o.s - s) > span(o) + radius + 1 || gap(o, p, w.x, w.z, radius) > 0);
+  };
+
+  for (let s = 48 + rnd() * 10; s < LENGTH - 46; s += 46 + rnd() * 24) {
+    const count = 4 + Math.floor(rnd() * 3);
+    for (let go = 0; go < 12; go++) {
+      const edge = room(s) - 3;
+      const a = (rnd() * 2 - 1) * edge;
+      const b = clamp(a + (rnd() * 2 - 1) * 10, -edge, edge);
+      const row: [number, number, number, number] = [Math.round(s), count, Math.round(a * 2) / 2, Math.round(b * 2) / 2];
+      if (!spots(row).every(([x, y]) => free(x, y, 1.6))) continue;
+      out.rows.push(row);
+      break;
+    }
+  }
+  const treats = out.rows.flatMap(spots);
+  for (const part of [0.34, 0.68]) for (let go = 0; go < 20; go++) {
+    const s = LENGTH * (part + (rnd() - 0.5) * 0.14);
+    const d = (rnd() * 2 - 1) * (room(s) - 4);
+    if (!free(s, d, 2) || treats.some(([x, y]) => Math.abs(x - s) < 5 && Math.abs(y - d) < 3)) continue;
+    out.drinks.push([s, d]);
+    treats.push([s, d]);
+    break;
+  }
+
+  const placed: Obstacle[] = [];
+  const put = (o: Obstacle): boolean => {
+    const reach = o.long + o.round;
+    if (o.kind === 'kayu' && !free(o.s, o.d, reach + 0.6)) return false;
+    if (placed.some((q) => Math.abs(q.s - o.s) < 16 + reach)) return false;
+    // A way past it, wide enough for a sampan and its paddle.
+    const c = slice(o.s);
+    const lean = (side: -1 | 1) => Math.max(0, ...still.filter((q) => q.aside && Math.sign(q.d) === side && Math.abs(q.s - o.s) < span(q) + 5).map((q) => (side < 0 ? c.left : c.right) - Math.abs(q.d) + breadth(q)));
+    const wide = breadth(o) + 0.5;
+    if (Math.max(c.right - lean(1) - o.d, c.left - lean(-1) + o.d) - wide < 3.6) return false;
+    if (o.soft) return true;
+    if (poses.some(({ o: q }) => q.kind === 'tiang' && Math.abs(q.s - o.s) < 24)) return false;
+    // Logs drift: what counts is where one is when the boats come by.
+    if (treats.some(([x, y]) => Math.abs(x - o.s - (o.speed * x) / 10) < reach + 4 && Math.abs(y - o.d) < reach + 1.2)) return false;
+    for (const q of moving) {
+      for (let t = 0; t <= 180; t += 1) {
+        if (Math.abs(q.s + q.speed * t - o.s - o.speed * t) > span(q) + reach + 3) continue;
+        if (apart(o, locateObstacle(o, t), q, locateObstacle(q, t)) < 0.9) return false;
+      }
+    }
+    return true;
+  };
+  const strew = (count: number, make: (s: number) => Obstacle, use: (o: Obstacle) => void) => {
+    const step = (LENGTH - 170) / count;
+    for (let i = 0; i < count; i++) for (let go = 0; go < 14; go++) {
+      const o = make(110 + (i + rnd()) * step);
+      if (!put(o)) continue;
+      placed.push(o);
+      use(o);
+      break;
+    }
+  };
+  const across = (s: number, part: number) => Math.round((rnd() * 2 - 1) * room(s) * part * 2) / 2;
+  strew(course.busy.logs, (s) => log(Math.round(s), across(s, 0.55), Math.round((rnd() * 2.6 - 1.3) * 10) / 10, 0), (o) => out.logs.push([o.s, o.d, o.turn]));
+  const large = Math.min(1, LENGTH && slice(300).left / 22);
+  strew(course.busy.weeds, (s) => weed(Math.round(s), across(s, 0.75), Math.round((2 + 1.6 * rnd() * large + large) * 10) / 10, 0), (o) => out.weeds.push([o.s, o.d, o.round]));
+  return out;
+}
+
+const spots = ([from, count, a, b]: [number, number, number, number]): [number, number][] => Array.from({ length: count }, (_, i) => [from + i * 5.2, a + ((b - a) * i) / (count - 1)]);
+
+const made = new Map<string, Layout>();
+/** Layout 0 is the usual one of this river; every other number gives another one, the same for everyone. */
+function layoutOf(layout: number): Layout {
+  if (!layout && course.own) return course.own;
+  const key = `${course.id}${layout}`;
+  let l = made.get(key);
+  if (!l) {
+    if (made.size > 40) made.clear();
+    made.set(key, (l = chance(layout, always(random(1771)))));
+  }
+  return l;
+}
+
+/** Everything in the water that can be hit. The same for everyone who races this layout. */
+export function makeObstacles(layout = 0): Obstacle[] {
+  const { logs, weeds } = layoutOf(layout);
+  const rnd = random(1771);
+  const list = always(rnd);
+  for (const [s, d, turn] of logs) list.push(log(s, d, turn, rnd()));
+  for (const [s, d, radius] of weeds) list.push(weed(s, d, radius, rnd()));
   return list.sort((a, b) => a.s - b.s);
 }
 
@@ -114,12 +193,12 @@ export interface Pose {
 }
 
 function place(o: Obstacle, time: number): { s: number; d: number } {
-  if (o.kind === 'feri') return { s: o.s, d: FERRY.reach * Math.sin((time / FERRY.period) * Math.PI * 2 + 0.6) };
+  if (o.kind === 'feri') return { s: o.s, d: FERRY.reach * sin((time / FERRY.period) * Math.PI * 2 + 0.6) };
   if (!o.speed) return o;
   const s = o.s + o.speed * time;
   const c = slice(s);
   const room = Math.min(c.left, c.right) - breadth(o) - 2;
-  const d = o.loose ? o.d + Math.sin(time * 0.21 + o.seed * 9) * 0.5 : o.d;
+  const d = o.loose ? o.d + sin(time * 0.21 + o.seed * 9) * 0.5 : o.d;
   return { s, d: clamp(d, -room, room) };
 }
 
@@ -134,16 +213,16 @@ export function locateObstacle(o: Obstacle, time: number): Pose {
 }
 
 /** Half the room that an obstacle takes up across the river. */
-export const breadth = (o: Obstacle) => o.round + Math.abs(Math.sin(o.turn)) * o.long + Math.abs(Math.cos(o.turn)) * o.wide;
+export const breadth = (o: Obstacle) => o.round + Math.abs(sin(o.turn)) * o.long + Math.abs(cos(o.turn)) * o.wide;
 /** Distance from its middle within which something can touch it. */
-export const span = (o: Obstacle) => Math.hypot(o.long, o.wide) + o.round;
+export const span = (o: Obstacle) => hypot(o.long, o.wide) + o.round;
 
 /** Gap between a circle and an obstacle; negative when they overlap. `n` receives the way out. */
 export function gap(o: Obstacle, p: Pose, x: number, z: number, radius: number, n?: Contact): number {
   const dx = x - p.x;
   const dz = z - p.z;
-  const sh = Math.sin(p.h);
-  const ch = Math.cos(p.h);
+  const sh = sin(p.h);
+  const ch = cos(p.h);
   const across = dx * ch + dz * sh;
   const ahead = dx * sh - dz * ch;
   // Ships get narrower towards the bow.
@@ -151,7 +230,7 @@ export function gap(o: Obstacle, p: Pose, x: number, z: number, radius: number, 
   const wide = o.wide * (1 - 0.72 * nose);
   let ox = across - clamp(across, -wide, wide);
   let oz = ahead - clamp(ahead, -o.long, o.long);
-  let dist = Math.hypot(ox, oz);
+  let dist = hypot(ox, oz);
   if (dist < 1e-6) {
     // The middle of the circle is inside: leave through the nearest side.
     const sideways = wide - Math.abs(across);
@@ -166,7 +245,7 @@ export function gap(o: Obstacle, p: Pose, x: number, z: number, radius: number, 
   if (nose && Math.abs(ox) > 0.5) {
     // Glance off the slanted side of the bow.
     oz = (o.wide * 0.72) / o.nose;
-    const l = Math.hypot(ox, oz);
+    const l = hypot(ox, oz);
     ox /= l;
     oz /= l;
   }
@@ -186,22 +265,17 @@ export interface Treat {
   d: number;
 }
 
-/** Rows of oranges: first metre, how many, from where to where across the river. */
-const ROWS: [number, number, number, number][] = [
-  [52, 5, -3, 3], [124, 6, 0, 0], [206, 6, 0, -9], [272, 6, 8, 12], [330, 5, 9, 4], [424, 5, 8, -8],
-  [500, 6, 0, 8], [566, 6, 11, 12], [662, 5, 2, -4], [722, 5, 4, -3], [786, 6, -4, 4], [872, 6, -6, -10],
-  [940, 5, 2, 6], [1040, 6, 12, 13], [1096, 5, 10, 4], [1176, 6, -6, 6],
-];
-
-export function makeTreats(): Treat[] {
-  const list: Treat[] = [];
-  for (const [from, count, a, b] of ROWS) for (let i = 0; i < count; i++) list.push({ kind: 'jeruk', s: from + i * 5.2, d: a + ((b - a) * i) / (count - 1) });
+export function makeTreats(layout = 0): Treat[] {
+  const { rows, drinks } = layoutOf(layout);
+  const list: Treat[] = rows.flatMap(spots).map(([s, d]) => ({ kind: 'jeruk', s, d }));
+  for (const [s, d] of drinks) list.push({ kind: 'buaya', s, d });
   // Rich pickings in the canal.
-  for (let s = 1016; s < 1106; s += 9) {
-    const i = island(s);
-    if (i) list.push({ kind: 'jeruk', s, d: -(i.outer + 4.2) });
+  if (course.parit) {
+    for (let s = PARIT.from + 13; s < PARIT.to - 6; s += 9) {
+      const i = island(s);
+      if (i) list.push({ kind: 'jeruk', s, d: -(i.outer + 4.2) });
+    }
+    list.push({ kind: 'buaya', s: 1061, d: -((island(1061)?.outer ?? 40) + 4.2) });
   }
-  list.push({ kind: 'buaya', s: 350, d: -2 }, { kind: 'buaya', s: 1061, d: -((island(1061)?.outer ?? 40) + 4.2) }, { kind: 'buaya', s: 752, d: 1 });
   return list.sort((a, b) => a.s - b.s);
 }
-

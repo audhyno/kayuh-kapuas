@@ -1,38 +1,54 @@
-// Takes pictures of the dev build: node scripts/shot.mjs <out dir> <WxH> [touch] judul 60 460 ... hasil
-// A number is a place on the river. Needs `npm run dev -- --port 5317` next to it.
+// Takes pictures of the dev build. Needs `npm run dev -- --port 5317` next to it.
+//
+//   node scripts/shot.mjs <out dir> <WxH>[t] <steps...>      a "t" after the size means a phone
+//
+//   tab:jelajah        opens a tab: balap, jelajah, bareng, juara, sampan
+//   click:SELECTOR     clicks something
+//   start:2/3/1        starts a race: river / weather / level
+//   play:420           paddles by itself to this metre; without a number to the finish
+//   wait:800  js:CODE  shot:NAME
+//
+// SAVE='{"v":2,...}' starts with this saved game. URL=... looks at another address (without play and start).
 import { chromium } from 'playwright-core';
-const [out, size, ...rest] = process.argv.slice(2);
-const touch = rest[0] === 'touch' && rest.shift();
-const [width, height] = size.split('x').map(Number);
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
-const page = await browser.newPage({ viewport: { width, height }, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: touch ? 2 : 1 });
-page.on('console', (m) => { if (!/vite|DevTools/.test(m.text())) console.log(m.type(), m.text().slice(0, 900)); });
+
+const TABS = ['balap', 'jelajah', 'bareng', 'juara', 'sampan'];
+const [out, size, ...steps] = process.argv.slice(2);
+const touch = size.endsWith('t');
+const [width, height] = size.replace('t', '').split('x').map(Number);
+const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] });
+const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1 });
+page.setDefaultTimeout(8000);
+page.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log(m.type(), m.text().slice(0, 600)));
 page.on('pageerror', (e) => console.log('ERR', e.message));
-await page.goto('http://localhost:5317/', { waitUntil: 'load' });
-await page.waitForSelector('.siap', { timeout: 30000 });
-// Jumping along the river leaves old hints on the screen: HINT=0 hides them.
-if (process.env.HINT === '0') await page.addStyleTag({ content: '.petunjuk { display: none }' });
-let started = false;
-for (const s of rest) {
-  if (s !== 'judul') {
-    if (!started) { await page.click('#tombol-mulai'); started = true; await page.waitForTimeout(1300); }
-    if (s === 'mulai') await page.waitForTimeout(500);
-    else await page.evaluate(async (to) => {
-      const { drive, makeRival } = await import('/src/sim/rival.ts');
-      const r = dev.race;
-      const me = (globalThis.me ??= makeRival(r.player, 0, 0.1, 0.9, 5));
-      let n = 0;
-      while (r.player.s < to && n++ < 20000) {
-        dev.stage.keep();
-        if (r.phase === 'jalan') drive(me, r.obstacles, r.boats, r.time, 1 / 60);
-        r.step();
-        const e = r.take();
-        if (r.player.s > to - 22) { dev.handle(e); dev.stage.frame(1 / 60, 1); }
-        else if (n % 30 === 0) dev.stage.frame(1 / 4, 1);
+if (process.env.SAVE) await page.addInitScript((s) => localStorage.setItem('kayuh-kapuas', s), process.env.SAVE);
+await page.goto(process.env.URL ?? 'http://localhost:5317/');
+await page.waitForSelector('.siap', { timeout: 40000 });
+await page.waitForTimeout(1200);
+for (const step of steps) {
+  const [, what, value] = /^(\w+):?(.*)$/s.exec(step);
+  if (what === 'tab') {
+    await page.click(`.menu button:nth-child(${TABS.indexOf(value) + 1})`);
+    await page.waitForTimeout(1300);
+  } else if (what === 'click') {
+    await page.click(value);
+    await page.waitForTimeout(400);
+  } else if (what === 'start') {
+    const [course, weather, level] = value.split('/').map(Number);
+    await page.evaluate((setup) => dev.start({ mode: 'bebas', setup }), { course, weather, level });
+    await page.waitForTimeout(2200);
+  } else if (what === 'play') {
+    await page.evaluate(async (until) => {
+      const { Hands } = await import('/tests/hands.ts');
+      const race = dev.race;
+      const hands = new Hands(race);
+      while (race.phase !== 'selesai' && race.player.s < until && race.time < 300) {
+        hands.step();
+        race.step();
       }
-    }, s === 'hasil' ? 1243 : Number(s));
-    if (s === 'hasil') await page.waitForTimeout(6800);
-  } else await page.waitForTimeout(1200);
-  await page.screenshot({ path: `${out}/${size}-${s}.jpg`, type: 'jpeg', quality: 86 });
+    }, value ? Number(value) : 1e9);
+    await page.waitForTimeout(value ? 700 : 5400);
+  } else if (what === 'wait') await page.waitForTimeout(Number(value));
+  else if (what === 'js') console.log(JSON.stringify(await page.evaluate(value)));
+  else if (what === 'shot') await page.screenshot({ path: `${out}/${value}.jpg`, type: 'jpeg', quality: 86 });
 }
 await browser.close();

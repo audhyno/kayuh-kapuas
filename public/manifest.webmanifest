@@ -1,14 +1,19 @@
 {
+  "id": "/",
   "name": "Kayuh Kapuas",
   "short_name": "Kayuh",
-  "description": "Balap sampan di Sungai Kapuas sampai garis khatulistiwa.",
+  "description": "Balap sampan di sungai Pontianak, sendiri atau bareng teman.",
   "lang": "id",
   "start_url": "/",
+  "scope": "/",
   "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
   "background_color": "#f2b632",
   "theme_color": "#f2b632",
+  "categories": ["games"],
   "icons": [
     { "src": "/ikon.svg", "sizes": "any", "type": "image/svg+xml" },
-    { "src": "/ikon-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "/ikon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/ikon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

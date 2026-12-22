@@ -3,13 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Kayuh Kapuas: balap sampan sampai garis khatulistiwa</title>
-    <meta name="description" content="Game balap sampan 3D di Sungai Kapuas, Pontianak. Kayuh dari Jembatan Kapuas I, lewat Masjid Jami’ dan Pelabuhan Dwikora, sampai garis khatulistiwa. Main langsung di HP atau laptop." />
+    <title>Kayuh Kapuas: balap sampan di sungai Pontianak</title>
+    <meta name="description" content="Game balap sampan 3D di Pontianak. Tiga sungai, empat cuaca, balapan bareng teman, dan papan juara setiap hari. Main langsung di HP atau laptop." />
     <meta name="theme-color" content="#f2b632" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Kayuh" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="id_ID" />
     <meta property="og:title" content="Kayuh Kapuas" />
-    <meta property="og:description" content="Balap sampan di Sungai Kapuas sampai garis khatulistiwa. Main langsung di HP atau laptop." />
+    <meta property="og:description" content="Balap sampan di sungai Pontianak, sendiri atau bareng teman. Main langsung di HP atau laptop." />
     <meta property="og:image" content="%SITE%/kartu.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -21,24 +25,50 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body data-layar="judul">
+  <body data-layar="menu" data-tab="balap">
+    <svg width="0" height="0" class="sheet" aria-hidden="true">
+      <symbol id="i-balap" viewBox="0 0 24 24"><path d="M1.5 13.500c3 2.3 6.5 3 10.5 3s7.5-.7 10.5-3c-.6 4.2-3.4 6.5-7 6.500h-7c-3.6 0-6.4-2.3-7-6.500Z" /><path d="M9.5 14.5 17.2 3.200l1.7 1.1-7.3 11Z" /><circle cx="8" cy="7.2" r="2.4" /><path d="M5.8 15c-.3-3 .7-4.7 2.5-4.700s2.9 1.8 2.9 4.700Z" /></symbol>
+      <symbol id="i-jelajah" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M2 5.5 8.5 3l7 2.500L22 3v15.500L15.5 21l-7-2.500L2 21Zm7.5.4v10.900l5 1.800V7.700Z" /></symbol>
+      <symbol id="i-bareng" viewBox="0 0 24 24"><circle cx="7.5" cy="7" r="3.3" /><circle cx="16.5" cy="7" r="3.3" /><path d="M1.5 19c0-4.7 2.3-7.3 6-7.3 2 0 3.5.8 4.5 2.2 1-1.4 2.5-2.2 4.5-2.2 3.7 0 6 2.6 6 7.300h-9.300v-1.500h-2.400V19Z" /></symbol>
+      <symbol id="i-juara" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M6 3h12v2h4c0 5-1.7 7.5-5.2 8a6 6 0 0 1-3.6 2.600V18H17v3H7v-3h3.800v-2.400A6 6 0 0 1 7.2 13C3.7 12.5 2 10 2 5h4Zm-1.6 4c.3 1.9 1 3.1 2.1 3.700A12 12 0 0 1 6 7Zm15.2 0H18c0 1.4-.2 2.6-.5 3.7 1.1-.6 1.8-1.8 2.1-3.700Z" /></symbol>
+      <symbol id="i-sampan" viewBox="0 0 24 24"><path d="M1 9c2 4 5.5 5.4 11 5.400S21 13 23 9c-.4 6.3-3.6 9.5-8.5 9.500h-5C4.6 18.5 1.4 15.3 1 9Z" /><path d="M12 3 20 8.600H4Z" /></symbol>
+      <symbol id="i-senja" viewBox="0 0 24 24"><path d="M5.5 14a6.5 6.5 0 0 1 13 0ZM11 2h2v3.500h-2ZM3.3 6l1.4-1.400L7.2 7 5.8 8.500ZM20.7 6l-1.4-1.400L16.8 7l1.4 1.500ZM1.5 16h21v2.200h-21ZM5 20h14v2.200H5Z" /></symbol>
+      <symbol id="i-pagi" viewBox="0 0 24 24"><path d="M7 10.500a5 5 0 0 1 10 0ZM2 12.500h16v2.200H2ZM6 16.500h16v2.200H6ZM2 20.500h13v2.200H2Z" /></symbol>
+      <symbol id="i-hujan" viewBox="0 0 24 24"><path d="M6.5 14.500a4.7 4.7 0 0 1-.4-9.4 6.3 6.3 0 0 1 11.8 1.4 4 4 0 0 1-.4 8ZM7.5 16.500l1.9.6-1.6 5-1.9-.6ZM12.5 16.500l1.9.6-1.6 5-1.9-.6ZM17.5 16.500l1.9.6-1.6 5-1.9-.6Z" /></symbol>
+      <symbol id="i-malam" viewBox="0 0 24 24"><path d="M20.5 14.600A9 9 0 1 1 10.3 2.800a7.3 7.3 0 0 0 10.2 11.800ZM17 2.500l.9 2.6 2.6.9-2.6.9L17 9.500l-.9-2.6-2.6-.9 2.6-.9Z" /></symbol>
+      <symbol id="i-jeruk" viewBox="0 0 20 20"><circle cx="10" cy="11.5" r="7.5" fill="#e8641b" /><path d="M10 5.500C10 2 13 .8 16.5.8 16.5 4.2 13.5 5.5 10 5.500Z" fill="#1f7a56" /></symbol>
+      <symbol id="i-atur" viewBox="0 0 24 24"><path fill-rule="evenodd" d="m10 2h4l.6 2.9 1.9.8L19 4.1 21.8 7l-1.6 2.5.8 1.9 3 .6v4l-3 .6-.8 1.9 1.6 2.5-2.8 2.8-2.5-1.6-1.9.8L14 24h-4l-.6-3-1.9-.8L5 21.8 2.2 19l1.6-2.5-.8-1.900L0 14v-4l3-.6.8-1.900L2.2 5 5 2.200l2.5 1.6 1.9-.8Zm2 6.500a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" transform="translate(1.2 .7) scale(.9)" /></symbol>
+      <symbol id="i-bintang" viewBox="0 0 24 24"><path d="m12 1.8 3.1 6.7 7.2.9-5.3 5 1.4 7.200L12 18l-6.4 3.600L7 14.400l-5.3-5 7.2-.9Z" /></symbol>
+      <symbol id="i-kunci" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M6.5 10V7.500a5.5 5.5 0 0 1 11 0V10H20v12H4V10Zm2.6 0h5.800V7.500a2.9 2.9 0 0 0-5.8 0Z" /></symbol>
+      <symbol id="i-panah" viewBox="0 0 24 24"><path d="m8.5 3.5 8.5 8.5-8.5 8.5-2-2 6.5-6.500L6.5 5.500Z" /></symbol>
+      <symbol id="i-kembali" viewBox="0 0 24 24"><path d="M15.5 3.5 7 12l8.5 8.5 2-2-6.5-6.5 6.5-6.500Z" /></symbol>
+      <symbol id="i-centang" viewBox="0 0 24 24"><path d="M9.5 19.5 2.5 12.500l2.4-2.4 4.6 4.600L19.1 5l2.4 2.400Z" /></symbol>
+      <symbol id="i-obrol" viewBox="0 0 24 24"><path d="M2 3h20v14H11l-5 5v-5H2Z" /></symbol>
+    </svg>
+
     <canvas id="sungai" aria-hidden="true"></canvas>
     <div class="bingkai" aria-hidden="true"></div>
+    <p class="tirai" id="tirai" role="status">Menyiapkan sungai</p>
 
     <section class="hud" aria-label="Balapan" hidden>
-      <div class="tab posisi"><strong id="posisi">1</strong><span class="dari">dari 5</span><span class="jeruk"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="11.5" r="7.5" /><path d="M10 5.5C10 2 13 .8 16.5.8 16.5 4.2 13.5 5.5 10 5.5Z" /></svg><b id="jeruk">0</b></span></div>
+      <div class="tab posisi"><strong id="posisi">1</strong><span class="dari" id="dari">dari 5</span><span class="jeruk"><svg class="ikon" aria-hidden="true"><use href="#i-jeruk" /></svg><b id="jeruk">0</b></span></div>
       <div class="tab lintang">
-        <p><strong id="lintang">0°02′35,2″</strong> <span id="belahan">lintang selatan</span></p>
+        <p><strong id="lintang"></strong> <span id="belahan"></span></p>
         <div class="mistar" id="mistar"></div>
       </div>
       <div class="tab waktu">
         <strong id="waktu">0:00,0</strong>
-        <button type="button" class="bulat" id="jeda-tombol" aria-label="Jeda"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" /></svg></button>
+        <button type="button" class="bulat" id="jeda-tombol" aria-label="Jeda"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.600v14H7zM13.4 5H17v14h-3.600z" /></svg></button>
       </div>
       <p class="tempat" id="tempat"></p>
       <p class="hitung" id="hitung"></p>
       <p class="seru" id="seru"></p>
       <p class="petunjuk" id="petunjuk"></p>
+      <div class="obrolan" id="obrolan" hidden>
+        <button type="button" class="bulat" id="obrol-tombol" aria-label="Kirim seruan" aria-expanded="false"><svg class="ikon" aria-hidden="true"><use href="#i-obrol" /></svg></button>
+        <div class="frasa" id="frasa" hidden></div>
+        <div class="dengar" id="dengar" aria-live="polite"></div>
+      </div>
       <div class="dayung">
         <div class="sisi" id="kiri"><svg viewBox="0 0 88 88" aria-hidden="true"><circle class="alas" cx="44" cy="44" r="39" /><circle class="isi" cx="44" cy="44" r="39" pathLength="1" /><path d="M54 24 31 44l23 20" /></svg><span></span></div>
         <button type="button" class="gas" id="gas" tabindex="-1" aria-label="Gas">
@@ -49,6 +79,12 @@
         <div class="sisi" id="kanan"><svg viewBox="0 0 88 88" aria-hidden="true"><circle class="alas" cx="44" cy="44" r="39" /><circle class="isi" cx="44" cy="44" r="39" pathLength="1" /><path d="m34 24 23 20-23 20" /></svg><span></span></div>
       </div>
     </section>
+
+    <header class="kepala">
+      <button type="button" class="profil" id="profil" aria-label="Lihat sampan dan lencanamu"><b id="p-level">1</b><span><span id="p-gelar">Anak Parit</span><i><i id="p-xp"></i></i></span></button>
+      <button type="button" class="dompet" id="dompet" aria-label="Belanja jeruk"><svg class="ikon" aria-hidden="true"><use href="#i-jeruk" /></svg><b id="p-jeruk">0</b></button>
+      <button type="button" class="bulat" id="atur-tombol" aria-label="Pengaturan"><svg class="ikon" aria-hidden="true"><use href="#i-atur" /></svg></button>
+    </header>
 
     <main class="papan">
       <h1 class="merek" aria-label="Kayuh Kapuas">
@@ -66,67 +102,30 @@
           <g class="huruf">
             <path d="M0 0H26V100H0ZM31 50 57 0H88L61 50 88 100H57Z" />
             <path transform="translate(96)" fill-rule="evenodd" d="M0 100V46Q0 0 43 0T86 46V100H60V74H26V100ZM26 52H60V44Q60 25 43 25T26 44Z" />
-            <path transform="translate(192)" fill-rule="evenodd" d="M0 0H48Q86 0 86 35T48 70H26V100H0ZM26 25V46H46Q59 46 59 35.5T46 25Z" />
+            <path transform="translate(192)" fill-rule="evenodd" d="M0 0H48Q86 0 86 35T48 70H26V100H0ZM26 25V46H46Q59 46 59 35.500T46 25Z" />
             <path transform="translate(288)" d="M0 0H26V56Q26 75 43 75T60 56V0H86V56Q86 100 43 100T0 56Z" />
             <path transform="translate(384)" fill-rule="evenodd" d="M0 100V46Q0 0 43 0T86 46V100H60V74H26V100ZM26 52H60V44Q60 25 43 25T26 44Z" />
-            <path transform="translate(480)" d="M82 0V25H38Q27 25 27 32T38 39H50Q86 39 86 69T48 100H4V75H48Q59 75 59 68.5T48 62H36Q0 62 0 31T38 0Z" />
+            <path transform="translate(480)" d="M82 0V25H38Q27 25 27 32T38 39H50Q86 39 86 69T48 100H4V75H48Q59 75 59 68.500T48 62H36Q0 62 0 31T38 0Z" />
           </g>
           <path class="ombak" d="M-60 80q15-7 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0" />
         </svg>
       </h1>
-
-      <form class="mulai" id="mulai">
-        <div class="cerita">
-          <p class="ajakan" id="ajakan">Balap sampan di Sungai Kapuas, dari hulu Jembatan Kapuas&nbsp;I sampai garis khatulistiwa.</p>
-          <p class="cara" id="cara"></p>
-        </div>
-        <div class="pilihan">
-          <fieldset class="tingkat" id="tingkat">
-            <legend>Lawan</legend>
-            <label><input type="radio" name="tingkat" value="0" checked /><span>Santai</span></label>
-            <label><input type="radio" name="tingkat" value="1" /><span>Sengit</span></label>
-            <label><input type="radio" name="tingkat" value="2" /><span>Juara</span></label>
-          </fieldset>
-          <fieldset class="corak" id="corak"><legend>Corak sampan</legend></fieldset>
-        </div>
-        <p class="simpanan" id="simpanan"></p>
-        <button class="utama" id="tombol-mulai" disabled>Menyiapkan sungai</button>
-        <button type="button" class="tautan" id="tanpa" hidden>Main tanpa tantangan</button>
-      </form>
-
-      <section class="hasil" id="hasil" aria-labelledby="hasil-judul" hidden>
-        <div class="angka">
-          <h2 id="hasil-judul" tabindex="-1"></h2>
-          <p class="catatan" id="hasil-waktu"></p>
-        </div>
-        <div class="lanjutan">
-          <p class="kabar" id="hasil-kabar"></p>
-          <div class="aksi">
-            <button type="button" class="utama" id="lagi">Balapan lagi</button>
-            <button type="button" class="kedua" id="poster">Simpan poster</button>
-            <button type="button" class="kedua" id="ganti">Ganti lawan</button>
-          </div>
-        </div>
-        <form class="tantang" id="tantang">
-          <label for="nama">Tantang teman pakai waktu ini</label>
-          <div><input id="nama" name="nama" maxlength="18" autocomplete="nickname" placeholder="Namamu" required /><button class="kedua">Kirim tantangan</button></div>
-          <p role="status" id="tantang-kabar"></p>
-        </form>
-      </section>
+      <div class="isi" id="isi"></div>
+      <nav class="menu" id="menu" aria-label="Menu utama"></nav>
     </main>
 
-    <button type="button" class="bulat suara" id="suara" aria-pressed="true" aria-label="Suara">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L13 19V5L7.5 9.5z" /><path class="gelombang" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" /><path class="bisu" d="m16 9.5 5 5m0-5-5 5" /></svg>
-    </button>
+    <p class="kilat" id="kilat" role="status"></p>
 
     <a class="tanda" href="https://github.com/audhyno" target="_blank" rel="noopener" aria-label="audhyno di GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" /></svg><span>audhyno</span></a>
 
-    <dialog class="jeda" id="jeda" aria-labelledby="jeda-judul">
+    <dialog class="kotak" id="jeda" aria-labelledby="jeda-judul">
       <h2 id="jeda-judul">Balapan dijeda</h2>
       <button type="button" class="utama" id="lanjut">Lanjut</button>
       <button type="button" class="kedua" id="ulang">Ulang dari awal</button>
-      <button type="button" class="kedua" id="keluar">Keluar ke judul</button>
+      <button type="button" class="kedua" id="keluar">Keluar</button>
     </dialog>
+    <dialog class="kotak" id="atur" aria-labelledby="atur-judul"></dialog>
+    <dialog class="kotak" id="siapa" aria-labelledby="siapa-judul"></dialog>
 
     <noscript><p class="gagal">Game ini butuh JavaScript. Nyalakan JavaScript di browser, lalu muat ulang halaman.</p></noscript>
     <script type="module" src="/src/main.ts"></script>

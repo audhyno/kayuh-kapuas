@@ -14,15 +14,47 @@ export interface Team {
   pattern: Pattern;
 }
 
-/** Paint jobs for the player's boat, and how many oranges it takes to earn each of them. */
+/** Everything that sets the look of one boat and its paddler. */
+export interface Look extends Team {
+  /** Place in KINDS. */
+  kind: number;
+  /** Place in HATS. */
+  head: number;
+  /** Place in TRAILS. */
+  trail: number;
+}
+
+/** Coats of paint and their price in oranges. */
 export const LIVERIES: (Team & { price: number })[] = [
   { name: 'Keraton', price: 0, hull: '#1f7a56', trim: '#f2b632', shirt: '#f5bb2f', hat: '#f8ebc4', pattern: 'insang' },
   { name: 'Caping', price: 30, hull: '#2a83a8', trim: '#f6e3b4', shirt: '#2a83a8', hat: '#f2b632', pattern: 'segi' },
   { name: 'Meriam karbit', price: 80, hull: '#f2b632', trim: '#c7362a', shirt: '#c7362a', hat: '#f8ebc4', pattern: 'garis' },
-  { name: 'Jeruk siam', price: 150, hull: '#e8801f', trim: '#2f7d3a', shirt: '#e8801f', hat: '#cfe08a', pattern: 'bulat' },
-  { name: 'Lidah buaya', price: 230, hull: '#7fb443', trim: '#f3ecd8', shirt: '#7fb443', hat: '#f8ebc4', pattern: 'segi' },
-  { name: 'Songket', price: 330, hull: '#3d1c44', trim: '#e9b84a', shirt: '#5b2a63', hat: '#e9b84a', pattern: 'segi' },
+  { name: 'Jeruk siam', price: 120, hull: '#e8801f', trim: '#2f7d3a', shirt: '#e8801f', hat: '#cfe08a', pattern: 'bulat' },
+  { name: 'Lidah buaya', price: 160, hull: '#7fb443', trim: '#f3ecd8', shirt: '#7fb443', hat: '#f8ebc4', pattern: 'segi' },
+  { name: 'Songket', price: 220, hull: '#3d1c44', trim: '#e9b84a', shirt: '#5b2a63', hat: '#e9b84a', pattern: 'segi' },
+  { name: 'Kopi pancong', price: 260, hull: '#4a2c1c', trim: '#e8cfa0', shirt: '#6b4329', hat: '#e8cfa0', pattern: 'garis' },
+  { name: 'Cap Go Meh', price: 320, hull: '#b3271d', trim: '#ffcf4a', shirt: '#b3271d', hat: '#ffcf4a', pattern: 'bulat' },
+  { name: 'Enggang', price: 380, hull: '#1b211f', trim: '#f3ecd8', shirt: '#26302c', hat: '#e0a83a', pattern: 'garis' },
+  { name: 'Purnama', price: 460, hull: '#1d2f63', trim: '#c9d6ff', shirt: '#33488c', hat: '#e6ecff', pattern: 'bulat' },
+  { name: 'Khatulistiwa', price: 560, hull: '#0f3a31', trim: '#ff8a2e', shirt: '#ff8a2e', hat: '#ffd876', pattern: 'garis' },
+  { name: 'Emas Kadriyah', price: 900, hull: '#e0a526', trim: '#fff3d2', shirt: '#0f3a31', hat: '#ffe08a', pattern: 'insang' },
 ];
+
+export const HATS = [
+  { name: 'Caping', price: 0 },
+  { name: 'Songkok', price: 60 },
+  { name: 'Tanjak Melayu', price: 140 },
+  { name: 'Bulu enggang', price: 240 },
+  { name: 'Barongsai', price: 400 },
+] as const;
+
+/** What a boat leaves behind. */
+export const TRAILS = [
+  { name: 'Buih', price: 0, colors: [] },
+  { name: 'Kelopak bunga', price: 100, colors: ['#ff9fb8', '#ffd3dc', '#f2b632'] },
+  { name: 'Kunang-kunang', price: 200, colors: ['#c8ff5a', '#9be84a'] },
+  { name: 'Percik kembang api', price: 350, colors: ['#ff9a2e', '#ff5a3c', '#ffd876'] },
+] as const;
 
 export const TEAMS: Team[] = [
   LIVERIES[0],
@@ -30,7 +62,14 @@ export const TEAMS: Team[] = [
   { name: 'Enggang', hull: '#26302c', trim: '#f2b632', shirt: '#26302c', hat: '#e0a83a', pattern: 'garis' },
   { name: 'Tengkawang', hull: '#8a4f7e', trim: '#f3ecd8', shirt: '#8a4f7e', hat: '#efd9a0', pattern: 'insang' },
   { name: 'Belida', hull: '#2c6b8f', trim: '#f3ecd8', shirt: '#2c6b8f', hat: '#d9cba6', pattern: 'bulat' },
+  { name: 'Bekantan', hull: '#d07a34', trim: '#f3ecd8', shirt: '#d07a34', hat: '#f0dcae', pattern: 'garis' },
+  { name: 'Pesut', hull: '#6b7f86', trim: '#f3ecd8', shirt: '#6b7f86', hat: '#e4e4d4', pattern: 'segi' },
+  { name: 'Kantong Semar', hull: '#5e8f35', trim: '#ffe9b0', shirt: '#5e8f35', hat: '#e2d08a', pattern: 'bulat' },
 ];
+export const look = (team: Team, change: Partial<Look> = {}): Look => ({ ...team, kind: 0, head: 0, trail: 0, ...change });
+
+/** Width, height and length of each kind of boat, compared to the plain sampan. */
+const BUILD = [[1, 1, 1], [0.95, 1.12, 0.93], [1.17, 1.06, 0.97], [0.87, 0.95, 1.13]] as const;
 
 const LENGTH = 5.8;
 const FLOOR = 0.14;
@@ -134,6 +173,73 @@ function lid(): THREE.Mesh {
 }
 export const LID = 0.5;
 
+/** Hats sit on a head whose middle is at y = 0.8. */
+function headwear(b: Builder, kind: number, t: Team) {
+  if (kind === 1) {
+    b.tube(0.15, 0.158, 0.15, '#16181a', { at: [0, 0.93, 0], sides: 14, size: [0.92, 1, 1.08] });
+    b.tube(0.16, 0.16, 0.035, t.trim, { at: [0, 0.875, 0], sides: 14, size: [0.92, 1, 1.08] });
+    return;
+  }
+  if (kind === 2) {
+    // Folded cloth with a peak that leans to one side.
+    b.tube(0.155, 0.16, 0.12, t.hull, { at: [0, 0.91, 0], sides: 12 });
+    b.tube(0.165, 0.165, 0.03, t.trim, { at: [0, 0.87, 0], sides: 12 });
+    b.add(shape([[-0.15, 0.94, 0.02], [0.13, 0.94, 0.02], [0.17, 1.3, 0.06], [-0.02, 1.08, 0.04], [0, 0.95, -0.09], [0, 0.95, 0.12]], [[0, 4, 3], [4, 1, 2], [4, 2, 3], [0, 3, 5], [5, 2, 1], [5, 3, 2]]), t.hull, { vary: 0 });
+    b.bar([0.13, 0.95, 0.03], [0.17, 1.29, 0.06], 0.025, t.trim);
+    return;
+  }
+  if (kind === 3) {
+    // Headband with the long tail feathers of the hornbill.
+    b.tube(0.155, 0.155, 0.09, C.merah, { at: [0, 0.9, 0], sides: 12 });
+    b.tube(0.16, 0.16, 0.025, C.kuning, { at: [0, 0.93, 0], sides: 12 });
+    for (let i = -2; i <= 2; i++) {
+      const top: [number, number, number] = [i * 0.15, 1.44 - Math.abs(i) * 0.07, 0.2];
+      b.bar([i * 0.045, 0.92, 0.12], top, 0.06, C.putih, { depth: 0.014 });
+      b.bar([i * 0.1, 1.14 - Math.abs(i) * 0.03, 0.163], [i * 0.121, 1.25 - Math.abs(i) * 0.04, 0.178], 0.066, '#1b1b1b', { depth: 0.018 });
+    }
+    return;
+  }
+  if (kind === 4) {
+    // Head of a lion dancer.
+    b.ball(0.26, C.merah, { at: [0, 0.96, 0], size: [1.05, 0.86, 1] });
+    b.box(0.34, 0.09, 0.22, '#ffcf4a', { at: [0, 0.86, -0.22] });
+    b.box(0.3, 0.05, 0.2, C.putih, { at: [0, 0.8, -0.22] });
+    for (const s of [-1, 1]) {
+      b.ball(0.075, C.putih, { at: [s * 0.13, 1.06, -0.2] });
+      b.ball(0.04, '#141414', { at: [s * 0.13, 1.07, -0.265], detail: 0 });
+      b.bar([s * 0.2, 1.1, 0], [s * 0.36, 1.2, 0.05], 0.08, '#ffcf4a');
+      b.ball(0.05, C.hijau, { at: [s * 0.06, 0.94, -0.26], detail: 0 });
+    }
+    b.ball(0.07, '#ffcf4a', { at: [0, 1.22, -0.06] });
+    for (let i = 0; i < 7; i++) b.ball(0.085, i % 2 ? '#ffcf4a' : C.putih, { at: [Math.cos(i * 0.52) * 0.24, 0.8, 0.02 + Math.sin(i * 0.52) * 0.2], detail: 1 });
+    return;
+  }
+  // Wide sun hat of woven palm leaf.
+  b.tube(0.02, 0.44, 0.24, t.hat, { at: [0, 0.98, 0], sides: 18 });
+  b.tube(0.24, 0.27, 0.035, t.trim, { at: [0, 0.965, 0], sides: 18 });
+  b.tube(0.44, 0.44, 0.02, '#b89a5c', { at: [0, 0.86, 0], sides: 18 });
+}
+
+/** What tells the kinds of boats apart besides their build. */
+function fittings(b: Builder, kind: number, t: Team) {
+  if (kind === 1) for (const s of [-1, 1]) {
+    // Raised wings at the bow.
+    b.bar([s * 0.2, 0.74, -2.2], [s * 0.34, 0.98, -2.66], 0.05, t.trim, { depth: 0.12 });
+  }
+  if (kind === 2) {
+    // Cargo: a basket of oranges and a water jar.
+    b.tube(0.27, 0.2, 0.32, '#c9a05a', { at: [0, 0.4, -1.1], sides: 10 });
+    for (const [x, z] of [[0, -1.1], [0.12, -1.2], [-0.13, -1.06], [0.05, -0.97], [-0.06, -1.24]]) b.ball(0.095, '#ff8a12', { at: [x, 0.6, z], detail: 1 });
+    b.tube(0.1, 0.16, 0.32, '#8f4a3c', { at: [0.12, 0.38, 1.62], sides: 10 });
+  }
+  if (kind === 3) {
+    // A long pennant at the stern and a gilded bow.
+    b.bar([0, 0.8, 2.7], [0, 1.9, 2.95], 0.035, C.gading);
+    b.add(shape([[0, 1.86, 2.94], [0, 1.58, 2.88], [0.02, 1.66, 3.9]], [[0, 1, 2], [0, 2, 1]]), t.trim, { vary: 0 });
+    b.ball(0.09, '#ffcf4a', { at: [0, 0.98, -3.1] });
+  }
+}
+
 const limb = (b: Builder, len: number, r0: number, r1: number, paint: string) => b.tube(r1, r0, len, paint, { at: [0, len / 2, 0], sides: 8 });
 const part = (make: (b: Builder) => void) => {
   const b = new Builder(2);
@@ -169,7 +275,15 @@ export class Sampan {
   /** 1 is solid; lower lets the picture through when the boat blocks the view. */
   readonly solid = { value: 1 };
 
-  constructor(t: Team, seat: number, ghost = false) {
+  /** Colors of what it leaves behind. */
+  readonly trail: readonly string[];
+  /** Where the bow and the stern are. */
+  readonly long: number;
+
+  constructor(t: Look, seat: number, ghost = false) {
+    this.trail = TRAILS[t.trail].colors;
+    const [w, h, l] = BUILD[t.kind];
+    this.long = l;
     this.seed = seat * 1.9;
     const paint = poster({ ghost, solid: this.solid });
     const add = (g: THREE.BufferGeometry, to: THREE.Object3D) => {
@@ -179,8 +293,11 @@ export class Sampan {
       to.add(m);
       return m;
     };
-    add(sampanHull(t.hull, t.trim, t.pattern), this.body);
-    this.body.add(lid());
+    const hull = add(sampanHull(t.hull, t.trim, t.pattern), this.body);
+    const inside = lid();
+    for (const m of [hull, inside]) m.scale.set(w, h, l);
+    this.body.add(inside);
+    if (t.kind) add(part((b) => fittings(b, t.kind, t)), this.body);
     // Kneeling legs.
     add(part((b) => {
       for (const s of [-1, 1]) {
@@ -197,10 +314,7 @@ export class Sampan {
       b.box(0.44, 0.07, 0.3, t.trim, { at: [0, 0.2, 0] });
       b.tube(0.06, 0.07, 0.14, '#a8714b', { at: [0, 0.65, 0], sides: 8 });
       b.ball(0.145, '#b07a52', { at: [0, 0.8, -0.01], size: [0.92, 1.1, 1] });
-      // Wide sun hat of woven palm leaf.
-      b.tube(0.02, 0.44, 0.24, t.hat, { at: [0, 0.98, 0], sides: 18 });
-      b.tube(0.24, 0.27, 0.035, t.trim, { at: [0, 0.965, 0], sides: 18 });
-      b.tube(0.44, 0.44, 0.02, '#b89a5c', { at: [0, 0.86, 0], sides: 18 });
+      headwear(b, t.head, t);
     }), this.torso);
     this.body.add(this.torso);
     add(part((b) => {

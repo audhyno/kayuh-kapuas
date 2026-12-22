@@ -17,6 +17,16 @@ const LABELS = {
   dwikora: ['PELABUHAN DWIKORA', CREAM, '#2c5f86'],
   tugu: ['TUGU KHATULISTIWA', INK, YELLOW],
   parit: ['◄  PARIT, JALAN PINTAS', '#b3271d', CREAM],
+  kebun: ['KEBUN LIDAH BUAYA', '#2f7d3a', CREAM],
+  jembatanlandak: ['JEMBATAN LANDAK', INK, YELLOW],
+  tanjunghulu: ['TANJUNG HULU', YELLOW, INK],
+  tanjunghilir: ['TANJUNG HILIR', YELLOW, INK],
+  beting: ['KAMPUNG BETING', '#1f7a56', YELLOW],
+  gangkopi: ['GANG WARUNG KOPI', '#4c3230', YELLOW],
+  pasar: ['PASAR TENGAH', '#b3271d', YELLOW],
+  kelenteng: ['KELENTENG', '#b3271d', YELLOW],
+  radakng: ['RUMAH RADAKNG', '#26201c', YELLOW],
+  capgomeh: ['SELAMAT CAP GO MEH', '#b3271d', YELLOW],
   kopi: ['WARUNG KOPI', '#4c3230', CREAM],
   kopi2: ['KOPI & PISANG GORENG', YELLOW, '#4c3230'],
   chaikue: ['CHAI KUE PANAS', '#b3271d', CREAM],
@@ -29,13 +39,20 @@ const LABELS = {
   bengkel: ['BENGKEL MOTOR AIR', CREAM, INK],
   sembako: ['SEMBAKO', '#2f9c94', CREAM],
   ikan: ['IKAN SEGAR', '#2c6b8f', CREAM],
+  pancong: ['KOPI SUSU PANCONG', '#5a3a24', YELLOW],
+  obat: ['TOKO OBAT', '#b3271d', CREAM],
+  emas: ['TOKO EMAS', YELLOW, '#b3271d'],
+  kain: ['TOKO KAIN', '#2c5f86', CREAM],
+  pengkang: ['PENGKANG BAKAR', '#1f7a56', CREAM],
+  lampion: ['LAMPION & KUE BULAN', '#b3271d', YELLOW],
 } as const;
 export type Label = keyof typeof LABELS;
 export const SHOPS: Label[] = ['kopi', 'chaikue', 'buaya', 'jeruk', 'kwetiau', 'kopi2', 'pedas', 'songket', 'sotong', 'sembako', 'bengkel', 'ikan'];
+export const TOWN: Label[] = ['kopi', 'obat', 'chaikue', 'pancong', 'emas', 'kwetiau', 'kain', 'kopi2', 'lampion', 'pengkang', 'buaya', 'sembako'];
 
 const NAMES = Object.keys(LABELS) as Label[];
 const COLUMNS = 2;
-const ROWS = 12;
+const ROWS = Math.ceil(NAMES.length / COLUMNS);
 /** Width of a sign for each metre of height. */
 export const SHAPE = 6;
 const CELL = { w: 768, h: 128 };
@@ -135,12 +152,19 @@ class Sheets {
     g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
     g.setAttribute('glow', new THREE.Float32BufferAttribute(new Float32Array(n).fill(glow), 1));
     g.setAttribute('sway', new THREE.Float32BufferAttribute(new Float32Array(n), 1));
-    const m = new THREE.Mesh(g, poster({ map, lit: true }));
+    let paint = paints.get(name);
+    if (!paint) paints.set(name, (paint = poster({ map, lit: true })));
+    const m = new THREE.Mesh(g, paint);
     m.receiveShadow = true;
     m.name = name;
     return m;
   }
 }
+
+// Drawn once, for every river.
+let text: THREE.Texture | null = null;
+let cloth: THREE.Texture | null = null;
+const paints = new Map<string, THREE.Material>();
 
 /** Collects all name boards, and all bands of woven pattern, into two meshes. */
 export class Signs {
@@ -165,6 +189,6 @@ export class Signs {
   }
 
   addTo(group: THREE.Object3D) {
-    group.add(this.boards.mesh(lettering(), 0.8, 'papan nama'), this.bands.mesh(weave(), 0.3, 'corak insang'));
+    group.add(this.boards.mesh((text ??= lettering()), 0.8, 'papan nama'), this.bands.mesh((cloth ??= weave()), 0.3, 'corak insang'));
   }
 }

@@ -11,7 +11,7 @@ const only = process.argv[2];
 for (const level of only ? [Number(only)] : [0, 1, 2]) for (const [who, p] of Object.entries(people)) {
   const rows = [];
   for (let seed = 1; seed <= 5; seed++) {
-    const r = new Race(level, seed);
+    const r = new Race({ level, seed, course: Number(process.env.RUTE ?? 0), weather: Number(process.env.CUACA ?? 0), layout: Number(process.env.TATA ?? 0), kind: Number(process.env.PERAHU ?? 0) });
     const me = makeRival(r.player, 0, p.loose, p.wits, seed * 7 + 3, p.cut);
     r.player.power = p.power;
     r.start(); const n = { hit: 0, gas: 0, near: 0, step: 0 };

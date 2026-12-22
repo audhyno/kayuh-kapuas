@@ -1,9 +1,10 @@
-import { HULL, burst, makeBoat, meet, move, settle, shove, stroke, type Boat, type Side, type Timing } from './boat.ts';
+import { HULL, KINDS, burst, makeBoat, meet, move, settle, shove, stroke, type Boat, type Side, type Timing } from './boat.ts';
+import { COURSES, WEATHERS } from './courses.ts';
 import { EVERY, type Run } from './ghost.ts';
-import { clamp, ease, random } from './math.ts';
+import { clamp, cos, ease, exp, hypot, random, sin, wrap } from './math.ts';
 import { gap, locateObstacle, makeObstacles, makeTreats, span, type Obstacle, type Pose } from './obstacles.ts';
 import { drive, makeRival, type Rival } from './rival.ts';
-import { LENGTH, PLACES, PARIT, inParit, shore, type Contact } from './river.ts';
+import { LENGTH, PLACES, PARIT, at, inParit, shore, slice, useRiver, type Contact } from './river.ts';
 
 export const STEP = 1 / 60;
 /** Three cannon shots, then off. */
@@ -12,8 +13,8 @@ export const COUNTDOWN = 3.6;
 /** `give`: how much stronger or weaker rivals get when they fall behind or run away. `gas`: how eagerly rivals use their bursts. `cut`: which rival knows the way through the canal. */
 export const LEVELS = [
   { name: 'Santai', power: [0.63, 0.56, 0.49, 0.43], loose: 0.3, wits: 0.45, help: 0.62, give: [1.25, 0.3], gas: 0, cut: -1 },
-  { name: 'Sengit', power: [1.13, 1.07, 1.01, 0.95], loose: 0.19, wits: 0.75, help: 0.42, give: [0.14, 0.16], gas: 0.5, cut: 1 },
-  { name: 'Juara', power: [1.2, 1.16, 1.12, 1.07], loose: 0.08, wits: 0.95, help: 0.32, give: [0.06, 0.06], gas: 1, cut: 0 },
+  { name: 'Sengit', power: [1.08, 0.99, 0.91, 0.83], loose: 0.19, wits: 0.75, help: 0.42, give: [0.14, 0.16], gas: 0.5, cut: 1 },
+  { name: 'Juara', power: [1.16, 1.09, 1.02, 0.95], loose: 0.08, wits: 0.95, help: 0.32, give: [0.06, 0.06], gas: 1, cut: 0 },
 ] as const;
 
 /** Energy from an orange, and from slipping past something with less than a metre to spare. */
@@ -22,6 +23,74 @@ const CLOSE = 0.12;
 
 /** Rivals carry the names of animals and trees of Kalimantan. */
 export const CREWS = ['Arwana', 'Enggang', 'Tengkawang', 'Belida'] as const;
+
+/** Who paddles a boat: the person at this device, the computer, or someone at another device. */
+export type By = 'aku' | 'bot' | 'jauh';
+export interface Seat {
+  by: By;
+  /** Place on the starting grid. */
+  grid: number;
+  kind: number;
+}
+
+/** Everything that decides how a race runs. The same setup and the same strokes always give the same race. */
+export interface Setup {
+  course: number;
+  weather: number;
+  level: number;
+  seed: number;
+  layout: number;
+  /** Kind of the player's boat. */
+  kind: number;
+  /** Number of rivals. */
+  rivals: number;
+  /** Makes rivals stronger or weaker than their level. */
+  boost: number;
+  /** Paddles by itself; the player only steers. */
+  assist: boolean;
+  /** Who sits where when several people race together. The first one is the player. */
+  seats: Seat[] | null;
+}
+export const setup = (change: Partial<Setup> = {}): Setup => ({ course: 0, weather: 0, level: 0, seed: 1, layout: 0, kind: 0, rivals: 4, boost: 1, assist: false, seats: null, ...change });
+
+/** What another device tells about a boat, at a moment of the race. */
+export interface News {
+  time: number;
+  s: number;
+  d: number;
+  /** Speed along and across the river. */
+  vs: number;
+  vd: number;
+  /** Heading measured from the river, and speed through the water. */
+  h: number;
+  u: number;
+  /** Paddle: side of the last stroke, side that is held, and a burst. */
+  last: Side;
+  hold: Side | 0;
+  gas: boolean;
+  strokes: number;
+}
+
+/** Things the player did, for missions and medals. */
+export const tally = () => ({ bumps: 0, near: 0, gas: 0, drinks: 0, canal: 0, passed: 0, streak: 0, best: 0, draft: 0, weeds: 0 });
+
+/** What the player did at which step. Together with the setup it repeats the whole race. */
+export type Deed = 1 | 2 | 3 | 4 | 5 | 6;
+const DEED = { press: { [-1]: 1, 1: 2 }, release: { [-1]: 3, 1: 4 }, gas: 5, let: 6 } as const;
+
+/** Places on the starting line, in rows when there is no room for everyone side by side. */
+export function grid(i: number, count: number): { s: number; d: number } {
+  const c = slice(-1);
+  const room = Math.min(c.left, c.right) - 2.4;
+  const wide = Math.min(count, Math.floor((room * 2) / 3) + 1);
+  const row = Math.floor(i / wide);
+  const here = Math.min(wide, count - row * wide);
+  const step = Math.min(6.5, (room * 2) / Math.max(1, wide - 1));
+  // From the middle outwards.
+  const k = i % wide;
+  const place = Math.ceil(k / 2) * (k % 2 ? -1 : 1) + (here % 2 ? 0 : 0.5);
+  return { s: -row * 9, d: place * step };
+}
 
 export type Phase = 'siap' | 'hitung' | 'jalan' | 'selesai';
 
@@ -45,17 +114,23 @@ export class Race {
   phase: Phase = 'siap';
   /** Seconds since the start; negative while counting down. */
   time = -COUNTDOWN;
+  readonly setup: Setup;
   readonly level: number;
   readonly boats: Boat[] = [];
-  readonly rivals: Rival[] = [];
-  readonly obstacles = makeObstacles();
-  readonly treats = makeTreats();
+  readonly by: By[] = [];
+  readonly rivals: (Rival | null)[] = [];
+  readonly obstacles: Obstacle[];
+  readonly treats: ReturnType<typeof makeTreats>;
   /** Treats that were picked up, by index. */
   readonly taken = new Set<number>();
   oranges = 0;
+  readonly tally = tally();
   /** Finish time of each boat in seconds, or 0. */
   readonly finish: number[] = [];
   readonly track: { s: number; d: number }[] = [];
+  /** Pairs of step and deed. */
+  readonly log: number[] = [];
+  ticks = 0;
   events: Event[] = [];
   rank = 1;
   topSpeed = 0;
@@ -70,19 +145,51 @@ export class Race {
   private brush: Obstacle | null = null;
   private readonly passed = new Set<Obstacle>();
   private readonly rnd: () => number;
+  private readonly news: (News | null)[] = [];
+  private readonly last: ({ time: number; s: number; d: number } | null)[] = [];
 
-  constructor(level: number, seed = 1) {
-    this.level = level;
-    this.rnd = random(seed * 7 + 3);
-    const l = LEVELS[level];
-    this.boats.push(makeBoat(0, 0, 1, l.help));
-    [-13, -6.5, 6.5, 13].forEach((d, i) => {
-      const boat = makeBoat(-1, d, l.power[i], 0.5);
+  constructor(change: Partial<Setup> = {}) {
+    const o = (this.setup = setup(change));
+    useRiver(o.course, o.weather);
+    this.level = o.level;
+    this.obstacles = makeObstacles(o.layout);
+    this.treats = makeTreats(o.layout);
+    this.rnd = random(o.seed * 7 + 3);
+    const l = LEVELS[o.level];
+    const seats = o.seats ?? [{ by: 'aku', grid: 0, kind: o.kind }, ...Array.from({ length: o.rivals }, (_, i): Seat => ({ by: 'bot', grid: i + 1, kind: 0 }))];
+    seats.forEach((seat, i) => {
+      const g = grid(seat.grid, seats.length);
+      const boat = i ? makeBoat(g.s - (o.seats ? 0 : 1), g.d, 1, 0.5, seat.kind) : makeBoat(g.s, g.d, 1, l.help, seat.kind);
       this.boats.push(boat);
-      this.rivals.push(makeRival(boat, [-3.5, 2.5, -1, 4.5][i], l.loose, l.wits, seed * 97 + i, l.cut === i));
+      this.by.push(seat.by);
+      this.news.push(null);
+      this.rivals.push(null);
+      if (seat.by === 'bot') this.enlist(i);
     });
     this.finish = this.boats.map(() => 0);
     this.rank = this.order().indexOf(0) + 1;
+  }
+
+  /** Strength of all rivals on this river. */
+  private get strong(): number {
+    return this.setup.boost * (this.level ? COURSES[this.setup.course].pace : 1);
+  }
+
+  /** Hands a boat to the computer. */
+  enlist(i: number) {
+    const l = LEVELS[this.level];
+    const k = (i - 1 + 4) % 4;
+    const boat = this.boats[i];
+    this.by[i] = 'bot';
+    boat.help = 0.5;
+    boat.power = l.power[k] * this.strong;
+    this.rivals[i] = makeRival(boat, [-3.5, 2.5, -1, 4.5][k], l.loose, l.wits, this.setup.seed * 97 + i - 1, l.cut === k);
+  }
+
+  /** News about a boat that is paddled at another device. */
+  hear(i: number, news: News) {
+    if (this.by[i] !== 'jauh' || (this.news[i] && news.time < this.news[i]!.time)) return;
+    this.news[i] = news;
   }
 
   get player(): Boat {
@@ -95,12 +202,16 @@ export class Race {
 
   press(side: Side) {
     if (this.held.has(side)) return;
+    this.note(DEED.press[side]);
     this.held.add(side);
-    if (this.phase === 'jalan') this.paddle(0, side);
+    // With the paddling assistant a touch only steers.
+    if (this.phase === 'jalan' && !this.setup.assist) this.paddle(0, side);
     this.steer(side);
   }
 
   release(side: Side) {
+    if (!this.held.has(side)) return;
+    this.note(DEED.release[side]);
     this.held.delete(side);
     this.steer(this.held.size ? (-side as Side) : 0);
   }
@@ -108,11 +219,26 @@ export class Race {
   /** Spends a third of the energy on a burst of speed. */
   gas(): boolean {
     if (this.phase !== 'jalan' || !burst(this.player)) return false;
+    this.note(DEED.gas);
+    this.tally.gas++;
     this.events.push({ type: 'gas', boat: 0 });
     return true;
   }
 
+  private note(deed: Deed) {
+    if (this.phase === 'hitung' || this.phase === 'jalan') this.log.push(this.ticks, deed);
+  }
+
+  /** Repeats a deed from a log. */
+  redo(deed: Deed) {
+    if (deed <= 2) this.press(deed === 1 ? -1 : 1);
+    else if (deed <= 4) this.release(deed === 3 ? -1 : 1);
+    else if (deed === 5) this.gas();
+    else this.letGo();
+  }
+
   letGo() {
+    if (this.held.size) this.note(DEED.let);
     this.held.clear();
     this.steer(0);
   }
@@ -128,6 +254,10 @@ export class Race {
   private paddle(boat: number, side: Side) {
     const timing = stroke(this.boats[boat], side);
     this.events.push({ type: 'kayuh', boat, side, timing });
+    if (boat) return;
+    const t = this.tally;
+    t.streak = timing === 'pas' ? t.streak + 1 : 0;
+    t.best = Math.max(t.best, t.streak);
   }
 
   /** Boats from first to last. */
@@ -146,6 +276,7 @@ export class Race {
   step(dt = STEP) {
     if (this.phase === 'siap') return;
     this.time += dt;
+    this.ticks++;
     if (this.phase === 'hitung') {
       const due = Math.floor((this.time + COUNTDOWN) / 0.9);
       if (due > this.shots && this.shots < 3) this.events.push({ type: 'meriam', shot: ++this.shots });
@@ -154,28 +285,33 @@ export class Race {
       this.phase = 'jalan';
       this.events.push({ type: 'mulai' });
       // Whoever already holds a side starts with a stroke.
-      for (const side of this.held) this.paddle(0, side);
+      if (!this.setup.assist) for (const side of this.held) this.paddle(0, side);
     }
 
     const me = this.player;
-    for (let i = 0; i < this.rivals.length; i++) {
+    const w = WEATHERS[this.setup.weather];
+    // Rivals follow whoever leads among the people.
+    const front = Math.max(...this.boats.map((b, i) => (this.by[i] === 'bot' ? -Infinity : b.s)));
+    for (let i = 1; i < this.boats.length; i++) {
       const r = this.rivals[i];
+      if (!r || this.by[i] !== 'bot') continue;
       const b = r.boat;
-      const done = this.finish[i + 1] > 0;
-      const base = LEVELS[this.level].power[i];
+      const done = this.finish[i] > 0;
+      const base = LEVELS[this.level].power[(i - 1) % 4] * this.strong;
       // A little give and take keeps the field together.
       const [more, less] = LEVELS[this.level].give;
-      const behind = clamp((me.s - b.s) / 70, -1, 1);
+      const behind = clamp((front - b.s) / 70, -1, 1);
       b.power = done ? base * 0.4 : base * (1 + behind * (behind > 0 ? more : less));
       const eager = LEVELS[this.level].gas;
-      if (!done && eager && b.energy > 0.34 && !b.hold && this.rnd() < eager * (b.s < me.s || LENGTH - b.s < 160 ? 0.02 : 0.003) && burst(b)) this.events.push({ type: 'gas', boat: i + 1 });
+      if (!done && eager && b.energy > 0.34 && !b.hold && this.rnd() < eager * (b.s < front || LENGTH - b.s < 160 ? 0.02 : 0.003) && burst(b)) this.events.push({ type: 'gas', boat: i });
       if (done && b.s > LENGTH + 90) {
         b.hold = 0;
         continue;
       }
-      const timing = drive(r, this.obstacles, this.boats, this.time, dt);
-      if (timing) this.events.push({ type: 'kayuh', boat: i + 1, side: b.last, timing });
+      const timing = drive(r, this.obstacles, this.boats, this.time, dt, w.gust);
+      if (timing) this.events.push({ type: 'kayuh', boat: i, side: b.last, timing });
     }
+    if (this.setup.assist && this.phase === 'jalan') this.help();
 
     // After the line the player's boat glides to the middle of the river and lies still, side to the sun.
     if (this.phase === 'selesai') {
@@ -188,10 +324,11 @@ export class Race {
 
     this.wakes(dt);
     const from = this.boats.map((b) => b.s);
-    for (const b of this.boats) move(b, dt);
+    this.boats.forEach((b, i) => (this.by[i] === 'jauh' ? this.trace(i, dt) : move(b, dt)));
     this.collide(dt);
     this.boats.forEach((b, i) => {
-      if (this.finish[i] || from[i] >= LENGTH || b.s < LENGTH) return;
+      // Boats from other devices report their own time.
+      if (this.by[i] === 'jauh' || this.finish[i] || from[i] >= LENGTH || b.s < LENGTH) return;
       // Time of crossing within this step.
       this.finish[i] = this.time - dt * (1 - (LENGTH - from[i]) / (b.s - from[i] || 1));
       this.events.push({ type: 'finish', boat: i, rank: this.finish.filter(Boolean).length, time: this.finish[i] });
@@ -201,12 +338,76 @@ export class Race {
     this.watch(dt);
   }
 
+  /** Strokes that come by themselves, a little less lively than those of a person who keeps the beat. */
+  private help() {
+    const b = this.player;
+    b.rhythm = Math.min(b.rhythm, 0.62);
+    if (b.since < 0.57) return;
+    this.paddle(0, b.hold ? (-b.hold as Side) : (-b.last as Side));
+  }
+
+  /** Moves a boat from another device: on from its last news, along the river. */
+  private trace(i: number, dt: number) {
+    const b = this.boats[i];
+    const n = this.news[i];
+    b.since += dt;
+    b.dazed = Math.max(0, b.dazed - dt);
+    b.held = b.hold ? b.held + dt : 0;
+    if (!n) return;
+    // Without news for a while the boat slows down instead of racing on into a wall.
+    const age = clamp(this.time - n.time, 0, 6);
+    const run = age < 0.9 ? age : 0.9 + (1 - exp(-(age - 0.9) * 1.4)) / 1.4;
+    const s = n.s + n.vs * run;
+    const e = slice(s);
+    const d = clamp(n.d + n.vd * run * 0.8, -e.left + 0.8, e.right - 0.8);
+    const far = Math.abs(s - b.s) > 14 || Math.abs(d - b.d) > 9;
+    const k = far ? 1 : ease(7, dt);
+    b.s += (s - b.s) * k + (far ? 0 : n.vs * dt * (1 - k));
+    b.d += (d - b.d) * k;
+    const w = at(b.s, b.d);
+    b.x = w.x;
+    b.z = w.z;
+    const h = wrap(w.h + n.h - b.h);
+    b.r = clamp(h * 4, -1, 1);
+    b.h = wrap(b.h + h * ease(8, dt));
+    b.u += (n.u - b.u) * ease(6, dt);
+    if (n.strokes !== b.strokes) {
+      b.strokes = n.strokes;
+      if (b.since > 0.2) {
+        b.since = 0;
+        b.last = n.last;
+        this.events.push({ type: 'kayuh', boat: i, side: n.last, timing: 'pas' });
+      }
+    }
+    if (n.hold !== b.hold) b.held = 0;
+    b.hold = n.hold;
+    if (n.gas && !b.gas) this.events.push({ type: 'gas', boat: i });
+    b.gas = n.gas ? 0.5 : 0;
+  }
+
+  /** The same news about a boat of this device, for the others. */
+  tell(i: number): News {
+    const b = this.boats[i];
+    const c = slice(b.s);
+    const a = this.last[i] ?? { time: this.time - STEP, s: b.s, d: b.d };
+    const dt = Math.max(STEP, this.time - a.time);
+    this.last[i] = { time: this.time, s: b.s, d: b.d };
+    return { time: this.time, s: b.s, d: b.d, vs: clamp((b.s - a.s) / dt, -8, 22), vd: clamp((b.d - a.d) / dt, -9, 9), h: wrap(b.h - c.h), u: b.u, last: b.last, hold: b.hold, gas: b.gas > 0, strokes: b.strokes };
+  }
+
+  /** The other device says that its boat has finished. */
+  arrived(i: number, time: number) {
+    if (this.finish[i]) return;
+    this.finish[i] = time;
+    this.events.push({ type: 'finish', boat: i, rank: this.finish.filter((t) => t > 0 && t <= time).length, time });
+  }
+
   /** Whoever follows close behind another boat has less water to push aside. */
   private wakes(dt: number) {
     const ships = this.obstacles.filter((o) => o.speed > 1).map((o) => ({ p: locateObstacle(o, this.time), long: o.long, wide: o.wide }));
     for (const b of this.boats) {
-      const sh = Math.sin(b.h);
-      const ch = Math.cos(b.h);
+      const sh = sin(b.h);
+      const ch = cos(b.h);
       let best = 0;
       const behind = (x: number, z: number, long: number, wide: number) => {
         const dx = x - b.x;
@@ -219,15 +420,19 @@ export class Race {
       for (const o of this.boats) if (o !== b && o.u > 4) behind(o.x, o.z, 0.5, 1.8);
       for (const o of ships) behind(o.p.x, o.p.z, o.long, o.wide + 1);
       b.draft += (best - b.draft) * ease(4, dt);
-      if (b === this.player && this.phase === 'jalan') b.energy = Math.min(1, b.energy + b.draft * 0.05 * dt);
+      if (b !== this.player || this.phase !== 'jalan') continue;
+      b.energy = Math.min(1, b.energy + b.draft * 0.05 * KINDS[b.kind].spirit * dt);
+      if (b.draft > 0.4) this.tally.draft += dt;
     }
   }
 
   private hit(i: number, force: number, what: 'tepi' | 'sampan' | Obstacle['kind'], least: number) {
     const b = this.boats[i];
     if (force < least || b.dazed) return;
-    b.dazed = 0.55;
-    b.rhythm *= force > 2.5 ? 0.45 : 0.8;
+    const { hurt } = KINDS[b.kind];
+    b.dazed = 0.55 * Math.min(1, hurt + 0.2);
+    b.rhythm *= 1 - (force > 2.5 ? 0.55 : 0.2) * Math.min(1.4, hurt);
+    if (!i && this.phase === 'jalan') this.tally.bumps++;
     this.events.push({ type: 'benturan', boat: i, force, with: what });
   }
 
@@ -246,13 +451,15 @@ export class Race {
       return g < 0 ? { ...n, depth: -g } : null;
     };
 
+    const far = this.by.map((x) => x === 'jauh');
     this.boats.forEach((b, i) => {
+      if (far[i]) return;
       b.tangled = 0;
       for (const o of this.obstacles) {
         if (!reach(o, b, 7)) continue;
         const p = pose(o);
         if (o.soft) {
-          const dist = Math.hypot(b.x - p.x, b.z - p.z);
+          const dist = hypot(b.x - p.x, b.z - p.z);
           if (dist < o.round + 0.7) b.tangled = Math.max(b.tangled, clamp((o.round + 0.7 - dist) / 1.4, 0, 1));
           continue;
         }
@@ -264,8 +471,8 @@ export class Race {
             const side = o.aside ? -Math.sign(o.d) : b.d === p.d ? -Math.sign(p.d) || 1 : Math.sign(b.d - p.d);
             const h = p.h - o.turn;
             const speed = 2.6 * clamp((b.stuck - 0.35) * 2, 0, 1);
-            b.x += Math.cos(h) * side * speed * dt;
-            b.z += Math.sin(h) * side * speed * dt;
+            b.x += cos(h) * side * speed * dt;
+            b.z += sin(h) * side * speed * dt;
             b.r = clamp(b.r + side * 1.6 * dt, -0.7, 0.7);
           }
         }
@@ -278,12 +485,14 @@ export class Race {
         const a = this.boats[i];
         const b = this.boats[j];
         if (Math.abs(a.s - b.s) > 9 || Math.abs(a.x - b.x) + Math.abs(a.z - b.z) > 9) continue;
-        const force = shove(a, b);
-        if (force > 1.2 && !(a.dazed && b.dazed)) this.hit(a.dazed ? j : i, force, 'sampan', 1.2);
+        if (far[i] && far[j]) continue;
+        const force = far[i] ? shove(b, a, true) : shove(a, b, far[j]);
+        if (force > 1.2 && !(a.dazed && b.dazed)) this.hit(far[i] || (a.dazed && !far[j]) ? j : i, force, 'sampan', 1.2);
       }
     }
     // The banks come last: whatever pushes, nobody ends up on land.
     this.boats.forEach((b, i) => {
+      if (far[i]) return;
       settle(b);
       const force = meet(b, (x, z, radius) => shore(x, z, b.s, radius));
       if (force) touched[i] = true;
@@ -293,12 +502,12 @@ export class Race {
       for (const o of this.obstacles) {
         if (o.soft || (!o.speed && o.kind !== 'feri') || !reach(o, b, 4)) continue;
         const p = pose(o);
-        const deep = Math.min(...HULL.map(([ahead, radius]) => gap(o, p, b.x + Math.sin(b.h) * ahead, b.z - Math.cos(b.h) * ahead, radius)));
+        const deep = Math.min(...HULL.map(([ahead, radius]) => gap(o, p, b.x + sin(b.h) * ahead, b.z - cos(b.h) * ahead, radius)));
         if (deep > -0.05) continue;
         const way = b.s >= p.s ? 1 : -1;
         const h = p.h - o.turn;
-        b.x += Math.sin(h) * way * 5 * dt;
-        b.z -= Math.cos(h) * way * 5 * dt;
+        b.x += sin(h) * way * 5 * dt;
+        b.z -= cos(h) * way * 5 * dt;
         settle(b);
       }
       b.stuck = touched[i] && b.u < 3.5 ? b.stuck + dt : Math.max(0, b.stuck - dt * 2);
@@ -313,12 +522,13 @@ export class Race {
       if (this.brush === o) this.brush = null;
       return;
     }
-    const room = Math.min(...HULL.map(([ahead, radius]) => gap(o, p, b.x + Math.sin(b.h) * ahead, b.z - Math.cos(b.h) * ahead, radius)));
+    const room = Math.min(...HULL.map(([ahead, radius]) => gap(o, p, b.x + sin(b.h) * ahead, b.z - cos(b.h) * ahead, radius)));
     if (room < 0.9 && b.u > 6) this.brush = o;
     else if (this.brush === o && room > 1.6) {
       this.brush = null;
       this.passed.add(o);
-      b.energy = Math.min(1, b.energy + CLOSE);
+      b.energy = Math.min(1, b.energy + CLOSE * KINDS[b.kind].spirit);
+      this.tally.near++;
       this.events.push({ type: 'nyaris', with: o.kind });
     }
   }
@@ -334,7 +544,10 @@ export class Race {
       if (t.kind === 'jeruk') {
         this.oranges++;
         b.energy = Math.min(1, b.energy + ORANGE);
-      } else b.energy = 1;
+      } else {
+        this.tally.drinks++;
+        b.energy = 1;
+      }
       this.events.push({ type: t.kind, index });
     });
   }
@@ -342,10 +555,16 @@ export class Race {
   private watch(dt: number) {
     const me = this.player;
     this.topSpeed = Math.max(this.topSpeed, me.u);
-    if (me.tangled > 0.2 && !this.inWeeds) this.events.push({ type: 'eceng' });
+    if (me.tangled > 0.2 && !this.inWeeds) {
+      this.tally.weeds++;
+      this.events.push({ type: 'eceng' });
+    }
     this.inWeeds = me.tangled > 0.2;
     const canal = me.s > PARIT.from && me.s < PARIT.to && inParit(me.s, me.d);
-    if (canal && !this.inCanal) this.events.push({ type: 'parit' });
+    if (canal && !this.inCanal) {
+      this.tally.canal++;
+      this.events.push({ type: 'parit' });
+    }
     this.inCanal = canal;
     while (this.place < PLACES.length && me.s > PLACES[this.place].at - 62) this.events.push({ type: 'tempat', index: this.place++ });
     if (this.phase === 'jalan' && this.time >= this.track.length * EVERY) this.track.push({ s: Math.max(0, me.s), d: me.d });
@@ -356,6 +575,7 @@ export class Race {
     this.rankSince = rank === this.rank ? 0 : this.rankSince + dt;
     if (this.rankSince > 0.35) {
       const boat = rank < this.rank ? order[rank] : order[rank - 2];
+      if (rank < this.rank && this.time > 6) this.tally.passed++;
       this.events.push({ type: 'posisi', from: this.rank, to: rank, boat });
       this.rank = rank;
       this.rankSince = 0;
@@ -372,6 +592,6 @@ export class Race {
     const time = Math.round(this.finish[0] * 100);
     const track = this.track.slice(0, Math.floor(this.finish[0] / EVERY) + 1);
     track.push({ s: LENGTH + 1, d: this.player.d });
-    return { name, level: this.level, time, track };
+    return { name, course: this.setup.course, level: this.level, time, track };
   }
 }

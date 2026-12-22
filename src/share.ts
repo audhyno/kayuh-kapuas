@@ -74,7 +74,20 @@ export async function makePoster(picture: HTMLCanvasElement, lines: { title: str
 
 export const POSTER_PICTURE = { width: 1008, height: 930 };
 
-export function download(blob: Blob, name: string) {
+/** On a phone a picture goes to the share sheet, from where it can also be saved. */
+export async function handOver(blob: Blob, name: string, touch: boolean) {
+  const file = new File([blob], name, { type: blob.type });
+  if (touch && navigator.canShare?.({ files: [file] })) {
+    try {
+      return await navigator.share({ files: [file] });
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return;
+    }
+  }
+  download(blob, name);
+}
+
+function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

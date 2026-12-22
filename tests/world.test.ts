@@ -3,18 +3,32 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { HULL } from '../src/sim/boat.ts';
 import { gap, locateObstacle, makeObstacles, makeTreats, span, type Obstacle, type Pose } from '../src/sim/obstacles.ts';
-import { LENGTH, at, locate, shore } from '../src/sim/river.ts';
+import { COURSES } from '../src/sim/courses.ts';
+import { LENGTH, at, locate, shore, useRiver } from '../src/sim/river.ts';
 import { floating } from '../src/world/floats.ts';
 import { makeScenery } from '../src/world/scenery.ts';
-
-const all = makeObstacles();
-const solids = all.filter((o) => !o.soft);
 
 /** Heights at which a sampan and its paddler could touch something. */
 const LOW = 0.05;
 const HIGH = 1.7;
 
-test('nothing that is drawn stands in open water without being solid', () => {
+/** Points around the edge of an obstacle. */
+function outline(o: Obstacle, p: Pose): [number, number][] {
+  const list: [number, number][] = [];
+  const step = Math.max(0.5, o.long / 6);
+  for (let a = -o.long; a <= o.long + 0.01; a += step) {
+    for (const w of [-o.wide, 0, o.wide]) list.push([p.x + Math.sin(p.h) * a + Math.cos(p.h) * w, p.z - Math.cos(p.h) * a + Math.sin(p.h) * w]);
+  }
+  return list;
+}
+
+/** The floating things lie elsewhere in every layout; these four cover the ones the game picks from. */
+const LAYOUTS = [0, 1, 2, 3];
+
+for (const [river, { name: title }] of COURSES.entries()) {
+test(`${title}: nothing that is drawn stands in open water without being solid`, () => {
+  useRiver(river, 0);
+  const solids = makeObstacles(0).filter((o) => !o.soft);
   const { group } = makeScenery(1);
   const middle: [number, number, number][] = [];
   for (let s = -40; s <= LENGTH + 80; s += 20) {
@@ -57,9 +71,10 @@ test('nothing that is drawn stands in open water without being solid', () => {
   assert.deepEqual([...found], []);
 });
 
-test('ships are no bigger than their solid shape', () => {
+test(`${title}: ships are no bigger than their solid shape`, () => {
+  useRiver(river, 0);
   const v = new THREE.Vector3();
-  for (const o of all) {
+  for (const o of makeObstacles(0)) {
     if (o.soft || o.kind === 'tiang' || o.kind === 'tambat') continue;
     const p: Pose = { s: 0, d: 0, x: 0, z: 0, h: 0, vx: 0, vz: 0 };
     const point = floating(o).getAttribute('position');
@@ -72,18 +87,11 @@ test('ships are no bigger than their solid shape', () => {
   }
 });
 
-/** Points around the edge of an obstacle. */
-function outline(o: Obstacle, p: Pose): [number, number][] {
-  const list: [number, number][] = [];
-  const step = Math.max(0.5, o.long / 6);
-  for (let a = -o.long; a <= o.long + 0.01; a += step) {
-    for (const w of [-o.wide, 0, o.wide]) list.push([p.x + Math.sin(p.h) * a + Math.cos(p.h) * w, p.z - Math.cos(p.h) * a + Math.sin(p.h) * w]);
-  }
-  return list;
-}
-
-test('river traffic never runs into anything during a race', () => {
+test(`${title}: river traffic never runs into anything during a race`, () => {
+  useRiver(river, 0);
   const clashes = new Set<string>();
+  for (const layout of LAYOUTS) {
+  const solids = makeObstacles(layout).filter((o) => !o.soft);
   for (let t = 0; t <= 165; t += 1) {
     const place = solids.map((o) => locateObstacle(o, t));
     solids.forEach((o, i) => {
@@ -97,19 +105,25 @@ test('river traffic never runs into anything during a race', () => {
       });
     });
   }
+  }
   assert.deepEqual([...clashes], []);
 });
 
-test('everything to pick up can be reached', () => {
-  const still = solids.filter((o) => Math.abs(o.speed) < 1 && o.kind !== 'feri');
-  for (const t of makeTreats()) {
+test(`${title}: everything to pick up can be reached`, () => {
+  useRiver(river, 0);
+  for (const layout of LAYOUTS) {
+  const still = makeObstacles(layout).filter((o) => !o.soft).filter((o) => Math.abs(o.speed) < 1 && o.kind !== 'feri');
+  for (const t of makeTreats(layout)) {
     const w = at(t.s, t.d);
     const name = `${t.kind} at ${t.s.toFixed(0)}, ${t.d.toFixed(0)}`;
     assert.equal(shore(w.x, w.z, t.s, 1.2), null, `${name} lies on land`);
     // Logs drift slowly: look at them when a fast and a slow boat come by.
     for (const o of still) for (const speed of [8.5, 12.5]) assert.ok(gap(o, locateObstacle(o, t.s / speed), w.x, w.z, 0.2) > 0, `${name} lies in ${o.kind} ${o.s}`);
   }
+  }
 });
+
+}
 
 test('the hull has no gaps', () => {
   for (let i = 1; i < HULL.length; i++) assert.ok(HULL[i - 1][0] - HULL[i][0] <= 1.5);

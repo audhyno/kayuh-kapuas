@@ -11,7 +11,7 @@ import { clock, gap, latitudeText } from '../src/text.ts';
 
 /** Paddles a whole race with made-up hands. `loose` is how badly they keep the beat. */
 function play(level: number, loose: number, wits: number, seed = 1, cut = false, each: (race: Race) => void = () => {}) {
-  const race = new Race(level, seed);
+  const race = new Race({ level, seed });
   const hands = makeRival(race.player, 0, loose, wits, seed + 40, cut);
   race.start();
   let steps = 0;
@@ -43,7 +43,7 @@ test('latitude shrinks to exactly zero on the finish line', () => {
   }
   assert.equal(latitude(LENGTH), 0);
   assert.ok(latitude(LENGTH + 20) > 0);
-  assert.ok(PLACES.every((p, i) => !i || (p.at > PLACES[i - 1].at && p.lat > PLACES[i - 1].lat)));
+  assert.ok(PLACES.every((p, i) => !i || (p.at > PLACES[i - 1].at && p.lat! > PLACES[i - 1].lat!)));
 });
 
 test('strokes on the beat are faster than hammering the keys', () => {
@@ -62,7 +62,7 @@ test('strokes on the beat are faster than hammering the keys', () => {
 
 test('holding a side turns the boat to that side', () => {
   for (const side of [-1, 1] as const) {
-    const race = new Race(0);
+    const race = new Race({ level: 0 });
     race.start();
     while (race.phase !== 'jalan') race.step();
     race.player.u = 6;
@@ -75,7 +75,7 @@ test('holding a side turns the boat to that side', () => {
 });
 
 test('nothing moves before the third shot', () => {
-  const race = new Race(1);
+  const race = new Race({ level: 1 });
   race.start();
   race.press(1);
   while (race.phase === 'hitung') {
@@ -130,7 +130,7 @@ test('no hull ever ends up inside a bank, a ship or a pier', () => {
 test('steering into everything on purpose never gets through or gets stuck', () => {
   const rnd = random(12);
   for (let run = 0; run < 90; run++) {
-    const race = new Race(0, run);
+    const race = new Race({ level: 0, seed: run });
     race.start();
     race.phase = 'jalan';
     race.time = rnd() * 120;
@@ -157,10 +157,10 @@ test('steering into everything on purpose never gets through or gets stuck', () 
 
 test('running head-on into anything never ends the race', () => {
   const kinds = new Set<string>();
-  for (const o of new Race(0).obstacles) {
+  for (const o of new Race({ level: 0 }).obstacles) {
     if (o.soft || Math.abs(o.speed) > 1 || (o.kind === 'tambat' && kinds.has('tambat'))) continue;
     kinds.add(o.kind);
-    const race = new Race(0, 1);
+    const race = new Race({ level: 0, seed: 1 });
     race.start();
     race.phase = 'jalan';
     race.time = 0;
@@ -245,7 +245,7 @@ test('a burst costs a third of the energy and makes the boat faster', () => {
 
 test('oranges are picked up once and counted', () => {
   let got = 0;
-  const race = new Race(0, 2);
+  const race = new Race({ level: 0, seed: 2 });
   race.start();
   race.phase = 'jalan';
   const t = race.treats.find((x) => x.kind === 'jeruk')!;

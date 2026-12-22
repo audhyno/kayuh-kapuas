@@ -188,6 +188,29 @@ export function banana(seed: number): THREE.BufferGeometry {
   return b.build();
 }
 
+/** Lidah buaya: a rosette of thick pointed leaves, the pride of Siantan. */
+export function aloe(seed: number): THREE.BufferGeometry {
+  const b = new Builder(seed);
+  const rnd = random(seed);
+  const leaf = new THREE.BufferGeometry();
+  // Three faces: a hollow upper side and a keel.
+  const pts: number[] = [];
+  const rib = (t: number): [number, number] => [0.72 * t, 0.95 * t - 0.32 * t * t];
+  for (let k = 0; k < 2; k++) {
+    const [x0, y0] = rib(k / 2);
+    const [x1, y1] = rib((k + 1) / 2);
+    const w0 = 0.13 * (1 - k / 2.2);
+    const w1 = k ? 0.004 : 0.075;
+    pts.push(x0, y0, -w0, x1, y1, -w1, x1, y1, w1, x0, y0, -w0, x1, y1, w1, x0, y0, w0);
+  }
+  leaf.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  leaf.computeVertexNormals();
+  for (let i = 0; i < 9; i++) b.add(leaf, i % 3 ? '#7fae6a' : '#a3c67c', { at: [0, 0, 0], turn: [0, i * 2.4 + rnd() * 0.3, (i / 9) * 0.55 - 0.1], size: 1.15 - i * 0.045, vary: 0.1, sway: 0.02 });
+  b.bar([0, 0.3, 0], [0.05, seed % 2 ? 1.5 : 0.4, 0], 0.05, '#c9a35a', { sway: 0.08 });
+  if (seed % 2) b.ball(0.12, '#e8862f', { at: [0.05, 1.6, 0], size: [0.8, 1.9, 0.8], detail: 0, sway: 0.1 });
+  return b.build();
+}
+
 /** Dense clump that closes the view behind the first rows. */
 export function grove(seed: number, count = 10): THREE.BufferGeometry {
   const b = new Builder(seed);

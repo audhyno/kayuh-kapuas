@@ -89,7 +89,16 @@ export function makeSky(renderer: THREE.WebGLRenderer, width: number): THREE.Mes
         float s = max(dot(dir, uSun), 0.0);
         float side = max(dot(normalize(dir.xz), normalize(uSun.xz)), 0.0);
         // Rings of light like flat washes around the sun.
-        c += uSunColor * (pow(s, 38.0) * 0.32 + pow(s, 7.0) * 0.12);
+        c += uSunColor * (pow(s, 38.0) * 0.32 + pow(s, 7.0) * 0.12) * mix(1.0, 0.5, uNight) * (1.0 - 0.8 * uRain);
+        // Stars, fewer near the horizon.
+        if (uNight > 0.5 && dir.y > 0.02) {
+          vec3 g = dir * 74.0;
+          vec3 i = floor(g);
+          float h = fract(sin(dot(i, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          vec3 o = vec3(fract(h * 71.3), fract(h * 137.9), fract(h * 219.1)) * 0.5 + 0.25;
+          float star = smoothstep(0.15 + 0.12 * fract(h * 911.0), 0.02, length(fract(g) - o)) * step(0.8, h);
+          c += vec3(0.85, 0.9, 1.0) * star * (0.55 + 0.45 * sin(uTime * (1.0 + h * 3.0) + h * 60.0)) * smoothstep(0.04, 0.3, dir.y);
+        }
         if (dir.y > -0.02) {
           // atan has a seam behind the camera of the race; textureLod keeps it invisible.
           vec2 uv = vec2(atan(dir.x, -dir.z) / 6.2831853 + uTime * 0.00035, dir.y / 0.62);
@@ -104,9 +113,19 @@ export function makeSky(renderer: THREE.WebGLRenderer, width: number): THREE.Mes
           cloud = mix(c, cloud, smoothstep(0.0, 0.16, dir.y) * 0.85);
           float disc = acos(clamp(s, 0.0, 1.0));
           c = mix(c, cloud, t.r * (0.35 + 0.65 * smoothstep(0.07, 0.2, disc)));
-          c = mix(c, mix(uGlow, uSunColor, 0.4) * mix(0.9, 1.15, side), t.b * mix(0.25, 0.75, uDusk) * (0.35 + 0.65 * side));
-          float size = mix(0.036, 0.06, uDusk);
-          c = mix(c, uSunColor * 1.5 + vec3(0.5, 0.36, 0.16), 1.0 - smoothstep(size, size + 0.0022, disc));
+          c = mix(c, mix(uGlow, uSunColor, 0.4) * mix(0.9, 1.15, side), t.b * mix(0.25, 0.75, uDusk) * mix(1.0, 0.42, uNight) * (0.35 + 0.65 * side));
+          // In the rain clouds close the sky.
+          c = mix(c, mix(mix(shade, half_, 0.45), half_, smoothstep(0.3, 0.75, l)) * mix(0.93, 1.02, t.r), uRain * smoothstep(0.02, 0.2, dir.y) * 0.75);
+          float size = mix(mix(0.036, 0.06, uDusk), 0.05, uNight);
+          vec3 face = uSunColor * 1.5 + vec3(0.5, 0.36, 0.16);
+          if (uNight > 0.5) {
+            // Seas on the moon.
+            vec3 side3 = normalize(cross(uSun, vec3(0.0, 1.0, 0.0)));
+            vec2 m = vec2(dot(dir, side3), dot(dir, cross(side3, uSun))) / size;
+            float sea = smoothstep(0.5, 0.2, length(m - vec2(-0.3, 0.32))) + smoothstep(0.42, 0.14, length(m - vec2(0.28, 0.1))) + smoothstep(0.36, 0.1, length(m - vec2(-0.12, -0.42)));
+            face = vec3(1.25, 1.2, 1.02) * (1.0 - 0.2 * min(sea, 1.0));
+          }
+          c = mix(c, face, (1.0 - smoothstep(size, size + 0.0022, disc)) * (1.0 - uRain));
         }
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>

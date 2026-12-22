@@ -4,13 +4,13 @@ import { follow, type Run } from '../sim/ghost.ts';
 import { clamp, ease, lerp, smooth, wrap } from '../sim/math.ts';
 import { gap, locateObstacle, span, type Obstacle, type Pose as Place } from '../sim/obstacles.ts';
 import type { Event, Race } from '../sim/race.ts';
-import { LENGTH, at, inParit, shore, slice, type Contact } from '../sim/river.ts';
-import { Birds, Particles, Ripples, makeLamps } from './effects.ts';
+import { LENGTH, at, course, inParit, shore, slice, useRiver, type Contact } from '../sim/river.ts';
+import { Birds, Particles, Ripples, makeLamps, makeRain } from './effects.ts';
 import { floating } from './floats.ts';
 import { PAINT, poster } from './kit.ts';
-import { Light, SUN_HEADING } from './light.ts';
+import { Light, MOODS } from './light.ts';
 import { plate } from './names.ts';
-import { LIVERIES, Sampan, TEAMS } from './sampan.ts';
+import { Sampan, TEAMS, look, type Look } from './sampan.ts';
 import { makeScenery, type Scenery } from './scenery.ts';
 import { makeSky } from './sky.ts';
 import { Treats } from './treats.ts';
@@ -26,9 +26,8 @@ const QUALITY = [
   { ratio: 0.8, shadow: 0, mirror: 0 },
 ];
 
-export type View = 'poster' | 'balap' | 'finish';
-/** Hour of the day on the title poster, and hour of the start. */
-const POSTER = { hour: 0.72, heading: -0.13, lift: 2.4 };
+export type View = 'poster' | 'balap' | 'finish' | 'garasi';
+const SPARKS = [['#ff5a3c', '#ffb02e'], ['#ffd876', '#fff3d2'], ['#5fe0b0', '#c8ff9a'], ['#ff8fd0', '#ffd3ec'], ['#7fb4ff', '#dce8ff']];
 
 type Pose = Pick<Boat, 'x' | 'z' | 'h' | 'u' | 'r' | 's' | 'd' | 'since' | 'last' | 'hold' | 'held' | 'dazed' | 'rhythm' | 'gas'>;
 const copy = (b: Boat): Pose => ({ x: b.x, z: b.z, h: b.h, u: b.u, r: b.r, s: b.s, d: b.d, since: b.since, last: b.last, hold: b.hold, held: b.held, dazed: b.dazed, rhythm: b.rhythm, gas: b.gas });
@@ -42,18 +41,29 @@ export class Stage {
   quality: number;
   private readonly light: Light;
   private readonly water = new Water();
-  private readonly scenery: Scenery;
+  private scenery!: Scenery;
+  private plants: THREE.InstancedMesh[] = [];
+  private frames = 0;
+  private readonly rain = makeRain(1500);
+  /** River and weather that are on the stage now. */
+  private course = -1;
+  private weather = 0;
+  private readonly small: boolean;
   private readonly sky: THREE.Mesh;
-  private readonly ripples = new Ripples(420);
-  private readonly bits = new Particles(900);
-  private readonly lamps: ReturnType<typeof makeLamps>;
+  private readonly ripples = new Ripples(520);
+  private readonly bits = new Particles(2000);
+  private lamps!: ReturnType<typeof makeLamps>;
   private readonly birds = new Birds();
   private readonly boats: Sampan[] = [];
+  private readonly looks: string[] = [];
   private readonly shade = new THREE.Group();
   private ghost: { boat: Sampan; run: Run; pose: Pose } | null = null;
-  private readonly names: THREE.Sprite[] = [];
+  private readonly names: (THREE.Sprite | null)[] = [];
   private readonly treats = new Treats();
-  private livery = 0;
+  private mine: Look = look(TEAMS[0]);
+  private crowdKey = '';
+  private readonly solid = poster();
+  private readonly leafy = poster({ sway: true, side: THREE.DoubleSide });
   private things: { mesh: THREE.Object3D; o: Obstacle; place: Place; trail: number }[] = [];
   /** Solid things that the camera has to stay out of. */
   private walls: Obstacle[] = [];
@@ -66,7 +76,12 @@ export class Stage {
   private poses: Pose[] = [];
   private trail: number[] = [];
   private time = 0;
-  private hour = POSTER.hour;
+  private hour = 0;
+  /** Direction from which the garage shows the boat, moved by a finger. */
+  turn = 0;
+  /** Fireworks still to come: when, and how far along the river. */
+  private readonly rockets: { at: number; s: number; d: number; up: number }[] = [];
+  private squibs = false;
   /** 1 while the title poster is shown, 0 during the race. */
   private still = 1;
   private readonly eye = new THREE.Vector3();
@@ -82,8 +97,9 @@ export class Stage {
   private height = 1;
   private readonly smoke: { p: THREE.Vector3; at: number; toward: THREE.Vector3 }[] = [];
 
-  constructor(canvas: HTMLCanvasElement, small: boolean) {
+  constructor(canvas: HTMLCanvasElement, small: boolean, first = 0, weather = 0) {
     this.quality = small ? 1 : 0;
+    this.small = small;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1;
@@ -92,21 +108,47 @@ export class Stage {
     this.camera.layers.enable(ABOVE);
     this.light = new Light(this.scene);
     this.sky = makeSky(this.renderer, small ? 2048 : 4096);
-    this.scenery = makeScenery(small ? 0 : 1);
-    this.lamps = makeLamps(this.scenery.lamps);
-    this.scene.add(this.sky, this.scenery.group, this.water.mesh, this.ripples.mesh, this.bits.points, this.lamps.points, this.birds.mesh, this.shade, this.treats.group);
-    for (let i = 0; i < 5; i++) {
-      const boat = new Sampan(TEAMS[i], i);
-      this.boats.push(boat);
-      this.scene.add(boat.group);
-      if (i) {
-        const name = plate(TEAMS[i]);
-        this.names.push(name);
-        this.scene.add(name);
-      }
-      this.shade.add(underside());
-    }
+    this.scene.add(this.sky, this.water.mesh, this.ripples.mesh, this.bits.points, this.birds.mesh, this.shade, this.treats.group, this.rain);
+    this.load(first, weather);
     this.applyQuality();
+  }
+
+  /** River that is built now. */
+  get shown() {
+    return this.course;
+  }
+
+  /** Builds another river, or only changes the weather. */
+  load(index: number, weather: number) {
+    this.weather = weather;
+    this.rain.visible = MOODS[weather].rain > 0;
+    this.birds.mesh.visible = !MOODS[weather].night && !MOODS[weather].rain;
+    if (index === this.course) return;
+    this.course = index;
+    useRiver(index, weather);
+    if (this.scenery) {
+      this.scene.remove(this.scenery.group, this.lamps.points);
+      this.lamps.points.geometry.dispose();
+      drop(this.scenery.group);
+    }
+    this.scenery = makeScenery(this.small ? 0 : 1);
+    this.lamps = makeLamps([...this.scenery.lamps, ...this.scenery.flies.map((p) => ({ at: p, tint: 2 }))]);
+    this.scene.add(this.scenery.group, this.lamps.points);
+    this.plants = this.scenery.group.children.filter((m): m is THREE.InstancedMesh => m instanceof THREE.InstancedMesh && m.userData.full > 0);
+    this.water.lay();
+    this.race = null;
+    this.clearTraffic();
+    this.fresh = true;
+    this.resize(this.width, this.height);
+  }
+
+  private clearTraffic() {
+    for (const t of this.things) {
+      this.scene.remove(t.mesh);
+      drop(t.mesh);
+    }
+    this.things = [];
+    this.crowdKey = '';
   }
 
   private applyQuality() {
@@ -117,14 +159,39 @@ export class Stage {
     this.resize(this.width, this.height);
   }
 
-  /** Gives the player's boat another coat of paint. */
-  paint(livery: number) {
-    if (livery === this.livery) return;
-    this.livery = livery;
-    this.scene.remove(this.boats[0].group);
-    this.boats[0].dispose();
-    this.boats[0] = new Sampan(LIVERIES[livery], 0);
-    this.scene.add(this.boats[0].group);
+  /** Look of the player's own boat. */
+  paint(mine: Look) {
+    this.mine = mine;
+    if (this.race) this.man(0, mine);
+  }
+
+  /** Puts a boat with this look at a seat, and keeps the one that is there when nothing changed. */
+  private man(i: number, l: Look) {
+    const key = JSON.stringify(l);
+    if (this.looks[i] === key) return;
+    this.looks[i] = key;
+    if (this.boats[i]) {
+      this.scene.remove(this.boats[i].group);
+      this.boats[i].dispose();
+    }
+    this.boats[i] = new Sampan(l, i);
+    this.scene.add(this.boats[i].group);
+    const old = this.names[i];
+    if (old) {
+      this.scene.remove(old);
+      old.material.map?.dispose();
+      old.material.dispose();
+    }
+    this.names[i] = i ? plate(l) : null;
+    if (this.names[i]) this.scene.add(this.names[i]!);
+    if (!this.shade.children[i]) this.shade.add(underside());
+  }
+
+  /** Picture quality, 0 is best. Without a number the usual one for this device. */
+  setQuality(n = this.small ? 1 : 0) {
+    if (n === this.quality) return;
+    this.quality = n;
+    this.applyQuality();
   }
 
   /** Next faster setting. Returns false when there is none left. */
@@ -154,22 +221,33 @@ export class Stage {
     this.lamps.resize(this.height * ratio, this.fov);
   }
 
-  setRace(race: Race, rival: Run | null) {
+  /** `crew`: looks of the other boats, in the order of the race. */
+  setRace(race: Race, rival: Run | null, crew: Look[] = []) {
+    this.load(race.setup.course, race.setup.weather);
     this.race = race;
+    race.boats.forEach((_, i) => this.man(i, i ? (crew[i - 1] ?? look(TEAMS[i % TEAMS.length], { kind: 0 })) : this.mine));
+    this.boats.forEach((b, i) => {
+      b.group.visible = i < race.boats.length;
+      if (this.names[i]) this.names[i]!.visible = false;
+      this.shade.children[i].visible = i < race.boats.length;
+    });
     this.before = race.boats.map(copy);
     this.poses = race.boats.map(copy);
     this.trail = race.boats.map(() => 0);
     this.fresh = true;
     this.finishTime = 0;
     this.smoke.length = 0;
+    this.rockets.length = 0;
+    this.squibs = false;
     this.loaded = [...this.scenery.cannons.way];
     this.treats.set(race.treats);
-    // The river traffic is the same in every race, so its shapes are built only once.
-    if (!this.things.length) {
-      const solid = poster();
-      const leafy = poster({ sway: true, side: THREE.DoubleSide });
+    // The same layout keeps its shapes from one race to the next.
+    const key = `${race.setup.course}/${race.setup.layout}`;
+    if (this.crowdKey !== key) {
+      this.clearTraffic();
+      this.crowdKey = key;
       this.things = race.obstacles.filter((o) => !o.aside && o.kind !== 'tiang').map((o) => {
-        const mesh = new THREE.Mesh(floating(o), o.soft ? leafy : solid);
+        const mesh = new THREE.Mesh(floating(o), o.soft ? this.leafy : this.solid);
         mesh.castShadow = !o.soft;
         mesh.receiveShadow = true;
         this.scene.add(mesh);
@@ -183,7 +261,7 @@ export class Stage {
     }
     this.ghost = null;
     if (rival) {
-      const boat = new Sampan(TEAMS[0], 0, true);
+      const boat = new Sampan(look(TEAMS[0]), 0, true);
       this.scene.add(boat.group);
       this.ghost = { boat, run: rival, pose: { ...copy(race.player) } };
     }
@@ -257,6 +335,7 @@ export class Stage {
         const all = this.scenery.cannons.finish;
         all.forEach((_, i) => this.smokeLater(all[(i * 5) % all.length], 0.25 + i * 0.32));
         this.paper();
+        if (MOODS[this.weather].night) for (let i = 0; i < 22; i++) this.rockets.push({ at: this.time + 0.5 + i * 0.42 + Math.random() * 0.3, s: LENGTH + 46 + Math.random() * 44, d: (Math.random() - 0.5) * 74, up: 19 + Math.random() * 17 });
       }
     }
   }
@@ -291,6 +370,11 @@ export class Stage {
 
   /** Called with each shot, so the sound can follow. */
   onBlast: (near: number) => void = () => {};
+  /** Called with each rocket; `small` for a firecracker. */
+  onBurst: (small: boolean) => void = () => {};
+  set onThunder(call: () => void) {
+    this.light.onFlash = call;
+  }
 
   private blast(p: THREE.Vector3, to: THREE.Vector3) {
     this.bits.add('api', p, [to.x * 3, 0.6, to.z * 3], 0.2, 3, 8.5);
@@ -300,6 +384,20 @@ export class Stage {
     }
     this.shake = Math.max(this.shake, 0.34);
     this.onBlast(p.distanceTo(this.eye));
+  }
+
+  /** One rocket opens over the river. */
+  private burst(p: THREE.Vector3, size: number, colors: readonly string[]) {
+    const count = Math.round(24 + 48 * size);
+    for (let i = 0; i < count; i++) {
+      // Evenly over a ball.
+      const y = 1 - (2 * (i + 0.5)) / count;
+      const a = i * 2.39996;
+      const r = Math.sqrt(1 - y * y);
+      const v = (13 + Math.random() * 3) * size;
+      this.bits.add('bunga', p, [Math.cos(a) * r * v, y * v + 1, Math.sin(a) * r * v], 1.5 + Math.random() * 0.8, 1.5 * size + 0.1, 0.3 * size + 0.05, colors[i % colors.length]);
+    }
+    this.bits.add('api', p, [0, 0, 0], 0.25, 4 * size, 11 * size);
   }
 
   private paper() {
@@ -328,10 +426,15 @@ export class Stage {
     });
     const me = this.poses[0];
 
-    const target = this.view === 'poster' ? POSTER.hour : clamp(me.s / LENGTH, 0, 1.12);
+    const mood = MOODS[this.weather];
+    const shown = this.view === 'poster' || this.view === 'garasi';
+    const target = shown ? mood.poster.hour : clamp(me.s / LENGTH, 0, 1.12);
+    if (first && shown) this.hour = target;
     this.hour = this.fresh && this.view !== 'poster' ? this.hour : lerp(this.hour, target, race.phase === 'hitung' ? ease(1.5, dt) : ease(3, dt));
-    this.still = lerp(this.still, this.view === 'poster' ? 1 : 0, ease(1.5, dt));
-    this.light.set(this.hour, this.time, lerp(SUN_HEADING, POSTER.heading, this.still), POSTER.lift * this.still);
+    this.still = first && shown ? 1 : lerp(this.still, shown ? 1 : 0, ease(1.5, dt));
+    // The sun stands ahead of the last straight; behind the title it stands ahead of the start.
+    const last = slice(LENGTH - 20).h + mood.side;
+    this.light.set(this.weather, this.hour, this.time, last + wrap(slice(0).h + mood.poster.side - last) * this.still, mood.poster.lift * this.still, this.calm);
 
     this.poses.forEach((p, i) => {
       this.boats[i].update(p, this.time, dt);
@@ -348,6 +451,15 @@ export class Stage {
         const strength = clamp(p.u / 9, 0.1, 1);
         this.ripples.add(p.x + sh * 1.9, p.z - ch * 1.9, 0.45, 2.6 + p.u * 0.24, 2.3, strength * 0.6, p.h);
         this.ripples.add(p.x - sh * 2.8, p.z + ch * 2.8, 0.3, 1.9, 1.3, strength * 0.42, p.h);
+        const colors = this.boats[i].trail;
+        if (colors.length && p.u > 3 && Math.hypot(p.x - this.eye.x, p.z - this.eye.z) < 60) {
+          const spark = colors.length === 2 || colors[0] === '#ff9a2e';
+          for (let k = 0; k < (p.gas > 0 ? 4 : 2); k++) {
+            const side = (Math.random() - 0.5) * 1.5;
+            TMP.set(p.x - sh * 2.7 + ch * side, 0.3 + Math.random() * 0.3, p.z + ch * 2.7 + sh * side);
+            this.bits.add(spark ? 'bunga' : 'kertas', TMP, [(Math.random() - 0.5) * 1.4, 1.2 + Math.random() * 1.6, (Math.random() - 0.5) * 1.4], 1.1 + Math.random() * 0.9, spark ? 0.22 : 0.12, spark ? 0.05 : 0.09, colors[k % colors.length]);
+          }
+        }
       }
     });
 
@@ -364,7 +476,7 @@ export class Stage {
     }
     this.poses.forEach((p, i) => {
       if (!i) return;
-      const name = this.names[i - 1];
+      const name = this.names[i]!;
       const far = Math.hypot(p.x - this.eye.x, p.z - this.eye.z);
       name.visible = this.view === 'balap' && far > 7 && far < 70;
       name.position.set(p.x, 2.45 + far * 0.012, p.z);
@@ -379,6 +491,20 @@ export class Stage {
       if (this.view !== 'balap' || me.s < w.s - 34) continue;
       this.loaded = this.loaded.filter((x) => x !== w);
       if (me.s < w.s + 10) w.mouths.forEach((p, i) => this.smoke.push({ p, at: this.time + i * 0.24, toward: w.toward }));
+    }
+    // Strings of firecrackers hang from the dragon gate.
+    if (course.id === 'parit' && !this.squibs && this.view === 'balap' && me.s > 548) {
+      this.squibs = true;
+      for (let i = 0; i < 9; i++) this.rockets.push({ at: this.time + i * 0.13, s: 588, d: (i % 2 ? 1 : -1) * (6 + (i % 3) * 3.5), up: 6.2 + (i % 4) * 0.7 });
+    }
+    for (let i = this.rockets.length - 1; i >= 0; i--) {
+      const r = this.rockets[i];
+      if (r.at > this.time) continue;
+      this.rockets.splice(i, 1);
+      const p = at(r.s, r.d);
+      TMP.set(p.x, r.up, p.z);
+      this.burst(TMP, r.up < 12 ? 0.22 : 1, SPARKS[Math.floor(Math.random() * SPARKS.length)]);
+      this.onBurst(r.up < 12);
     }
     let swell = 0;
     for (const t of this.things) {
@@ -414,7 +540,7 @@ export class Stage {
       const speed = Math.hypot(q.x - p.x, q.z - p.z) * 4;
       const beat = this.time % 1.12;
       Object.assign(g.pose, { x: p.x, z: p.z, s: f.s, d: f.d, h: speed > 0.5 ? Math.atan2(q.x - p.x, -(q.z - p.z)) : p.h, u: speed, since: beat % 0.56, last: beat < 0.56 ? 1 : -1, hold: 0, held: 0, dazed: 0, r: 0, gas: 0 });
-      g.boat.group.visible = this.view !== 'poster' && race.phase !== 'hitung';
+      g.boat.group.visible = !shown && race.phase !== 'hitung';
       g.boat.update(g.pose, this.time, dt);
     }
 
@@ -427,12 +553,23 @@ export class Stage {
     this.nowShift.lerp(this.wantShift, first ? 1 : ease(4, dt));
     this.camera.setViewOffset(this.width, this.height, -this.nowShift.x * this.width, this.nowShift.y * this.height, this.width, this.height);
     this.moveCamera(me, dt);
+    if (first || this.frames++ % 8 === 0) this.thin();
     const c = slice(me.s + 40);
     this.birds.update(this.time, c.x, c.z, c.h);
     this.light.follow(lerp(me.x, slice(me.s + 34).x, 0.95), lerp(me.z, slice(me.s + 34).z, 0.95));
     this.sky.position.copy(this.camera.position);
     this.water.reflect(this.renderer, this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Draws fewer plants the farther away they stand, and the slower the device is. */
+  private thin() {
+    const [near, least] = this.quality < 1 ? [150, 0.6] : this.quality < 2 ? [50, 0.36] : [30, 0.2];
+    for (const m of this.plants) {
+      const far = m.boundingSphere!.center.distanceTo(this.eye) - 70;
+      const part = lerp(1, least, smooth(near, near + 230, far));
+      m.count = Math.max(1, Math.ceil(m.userData.full * part));
+    }
   }
 
   /** Moves the camera out of houses, quays and ships. */
@@ -457,7 +594,14 @@ export class Stage {
     const eye = E;
     const aim = A;
     let rate = 7;
-    if (this.view === 'poster') {
+    if (this.view === 'garasi') {
+      // Close beside the boat, with room to turn around it.
+      const h = me.h + 2.45 + this.turn + (this.calm ? 0 : Math.sin(this.time * 0.22) * 0.12);
+      const far = lerp(5.6, 7.4, tall);
+      eye.set(me.x + Math.sin(h) * far, 1.75, me.z - Math.cos(h) * far);
+      aim.set(me.x, 0.62, me.z);
+      rate = 5;
+    } else if (this.view === 'poster') {
       // Low over the water behind the paddler, with the sun and the bridge ahead.
       const sway = this.calm ? 0 : Math.sin(this.time * 0.16) * 0.55;
       const h = me.h - 0.2 + tall * 0.02;
@@ -475,8 +619,9 @@ export class Stage {
       const ch = Math.cos(h);
       const speed = clamp(me.u / 11, 0, 1.1);
       const back = lerp(6.7, 8.2, tall) + speed * 1.1;
-      // Lower in the canal, to fit under its footbridge.
-      eye.set(me.x - sh * back, inParit(me.s, me.d) ? 2.5 : lerp(2.85, 3.7, tall), me.z + ch * back);
+      // Lower where footbridges cross the water.
+      const low = course.gertak.length > 0;
+      eye.set(me.x - sh * back, inParit(me.s, me.d) ? 2.5 : low ? lerp(2.5, 2.95, tall) : lerp(2.85, 3.7, tall), me.z + ch * back);
       this.keepClear(eye, me.s);
       aim.set(me.x + sh * 12, lerp(1.75, 1.5, tall), me.z - ch * 12);
       rate = 6.5;
@@ -513,6 +658,14 @@ export class Stage {
     this.camera.lookAt(this.aim);
     this.camera.rotateZ(this.lean);
   }
+}
+
+/** Frees the memory of everything below, except for shared paint. */
+function drop(o: THREE.Object3D) {
+  o.traverse((m) => {
+    if (m instanceof THREE.InstancedMesh) m.dispose();
+    if (m instanceof THREE.Mesh) m.geometry.dispose();
+  });
 }
 
 const TMP = new THREE.Vector3();

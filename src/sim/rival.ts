@@ -1,7 +1,7 @@
 import { HOLD, TEMPO, stroke, type Boat, type Side, type Timing } from './boat.ts';
-import { clamp, random, wrap } from './math.ts';
+import { clamp, cos, random, wrap } from './math.ts';
 import { breadth, locateObstacle, type Obstacle } from './obstacles.ts';
-import { PARIT, inParit, island, paritMiddle, slice, thalweg } from './river.ts';
+import { PARIT, crossCurrent, inParit, island, paritMiddle, slice, thalweg } from './river.ts';
 
 export interface Rival {
   boat: Boat;
@@ -23,18 +23,20 @@ export function makeRival(boat: Boat, lane: number, loose: number, wits: number,
 }
 
 /** Paddles and steers one rival with the same controls a player has. */
-export function drive(r: Rival, obstacles: Obstacle[], boats: Boat[], time: number, dt: number): Timing | null {
+export function drive(r: Rival, obstacles: Obstacle[], boats: Boat[], time: number, dt: number, gust = 0): Timing | null {
   const b = r.boat;
   const speed = Math.max(4, b.u + 1.5);
   const here = slice(b.s);
-  const edge = Math.min(here.left, here.right, 30) - 3.4;
+  // On a narrow canal there is less room to keep away from the walls.
+  const edge = Math.min(here.left, here.right, 30) - (Math.min(here.left, here.right) < 12 ? 2.2 : 3.4);
+  const lane = r.lane * Math.min(1, edge / 16);
 
   // Whoever misses the entrance stays on the river.
   const missed = island(b.s) !== null && b.s > PARIT.from + 6 && !inParit(b.s, b.d);
   const canal = r.cut && !missed && b.s > PARIT.from - 82 && b.s < PARIT.to + 2;
   // In the canal, keep to the island side: sampans are moored on the other one.
-  const inside = canal ? Math.min(paritMiddle(clamp(b.s + 9, 990, 1124)), b.s < PARIT.from ? -24 : 0) + 0.7 : 0;
-  let want = canal ? inside : clamp(thalweg(b.s + 14) * r.wits + r.lane, -edge, edge);
+  const inside = canal ? Math.min(paritMiddle(clamp(b.s + 9, PARIT.from - 13, PARIT.to + 12)), b.s < PARIT.from ? -24 : 0) + 0.7 : 0;
+  let want = canal ? inside : clamp(thalweg(b.s + 14) * r.wits + lane, -edge, edge);
   // Leave the way free for whatever comes next.
   for (let pass = 0; pass < 2; pass++) {
     for (const o of obstacles) {
@@ -44,7 +46,7 @@ export function drive(r: Rival, obstacles: Obstacle[], boats: Boat[], time: numb
       const eta = clamp(now / Math.max(3, speed - o.speed), 0, 7);
       const p = locateObstacle(o, time + eta);
       const ahead = p.s - b.s;
-      const long = Math.abs(Math.cos(o.turn)) * o.long;
+      const long = Math.abs(cos(o.turn)) * o.long;
       if (Math.abs(o.speed) < 1 ? ahead < -4 - long || ahead > 46 + long : now < -long - 4) continue;
       const room = breadth(o) + (o.soft ? 1.2 : 1.9);
       const off = want - p.d;
@@ -71,7 +73,9 @@ export function drive(r: Rival, obstacles: Obstacle[], boats: Boat[], time: numb
   r.aim += clamp(want - r.aim, -swift * dt, swift * dt);
 
   const course = slice(b.s + 5).h + clamp((r.aim - b.d) * (canal ? 0.11 : 0.075), canal ? -0.75 : -0.5, canal ? 0.75 : 0.5);
-  const error = wrap(course - b.h) - b.r * 0.3;
+  // Lean into the wind.
+  const lean = gust ? -crossCurrent(b.s) / Math.max(5, b.u) : 0;
+  const error = wrap(course + lean * 0.7 - b.h) - b.r * 0.3;
   if (b.hold) {
     if (b.hold * error < 0.015 || b.held > 1.4) b.hold = 0;
   } else if (Math.abs(error) > 0.1) {

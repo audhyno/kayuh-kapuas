@@ -83,10 +83,10 @@ export class Ripples {
   }
 }
 
-export type Bit = 'air' | 'asap' | 'api' | 'kertas';
-const KIND: Record<Bit, number> = { air: 0, asap: 1, api: 2, kertas: 3 };
+export type Bit = 'air' | 'asap' | 'api' | 'kertas' | 'bunga';
+const KIND: Record<Bit, number> = { air: 0, asap: 1, api: 2, kertas: 3, bunga: 4 };
 
-/** Drops, cannon smoke, muzzle flash and paper scraps. All motion happens on the graphics card. */
+/** Drops, cannon smoke, muzzle flash, paper scraps and sparks. All motion happens on the graphics card. */
 export class Particles {
   readonly points: THREE.Points;
   private readonly material: THREE.ShaderMaterial;
@@ -131,6 +131,7 @@ export class Particles {
           if (kind < 0.5) p += speed.xyz * age + vec3(0.0, -4.6, 0.0) * age * age;
           else if (kind < 1.5) p += speed.xyz * (1.0 - exp(-age * 1.9)) / 1.9 + vec3(0.25, 0.5, 0.1) * age;
           else if (kind < 2.5) p += speed.xyz * age;
+          else if (kind > 3.5) p += speed.xyz * (1.0 - exp(-age * 1.7)) / 1.7 + vec3(0.0, -1.3, 0.0) * age * age;
           else p += speed.xyz * (1.0 - exp(-age * 1.3)) / 1.3 + vec3(sin(age * 3.0 + position.x), -0.9 * age, cos(age * 2.6 + position.z)) * 0.8;
           float size = mix(life.z, life.w, 1.0 - (1.0 - t) * (1.0 - t));
           if (age < 0.0 || t >= 1.0 || (kind < 0.5 && p.y < -0.05)) size = 0.0;
@@ -167,6 +168,10 @@ export class Particles {
           } else if (vInfo.x < 2.5) {
             alpha = pow(max(0.0, 1.0 - r), 1.6) * (1.0 - vInfo.y);
             c = mix(vec3(1.0, 0.45, 0.1), vec3(1.0, 0.95, 0.7), 1.0 - r) * 2.2;
+          } else if (vInfo.x > 3.5) {
+            // Sparks burn out one after the other.
+            alpha = pow(max(0.0, 1.0 - r), 1.1) * (1.0 - vInfo.y * vInfo.y) * (0.72 + 0.28 * sin(vInfo.z * 38.0));
+            c = mix(c * 1.35, vec3(1.5), pow(max(0.0, 1.0 - r), 5.0));
           } else {
             float flip = cos(vInfo.z * 7.0);
             if (abs(p.x) > 0.8 || abs(p.y) > 0.8 * abs(flip)) discard;
@@ -201,41 +206,117 @@ export class Particles {
   }
 }
 
-/** Warm glow around every lamp once it gets dark. */
-export function makeLamps(list: THREE.Vector3[]): { points: THREE.Points; resize: (height: number, fov: number) => void } {
-  const g = new THREE.BufferGeometry().setFromPoints(list);
-  const material = new THREE.ShaderMaterial({
+/** `tint`: 0 for a warm lamp, 1 for a red lantern, 2 for a firefly. */
+export interface Lamp {
+  at: THREE.Vector3;
+  tint: number;
+}
+
+let glow: THREE.ShaderMaterial | null = null;
+
+/** Warm glow around every lamp once it gets dark, and fireflies in the trees. */
+export function makeLamps(list: Lamp[]): { points: THREE.Points; resize: (height: number, fov: number) => void } {
+  const g = new THREE.BufferGeometry().setFromPoints(list.map((l) => l.at));
+  g.setAttribute('tint', new THREE.Float32BufferAttribute(list.map((l) => l.tint), 1));
+  const material = (glow ??= new THREE.ShaderMaterial({
     uniforms: { uScale: { value: 1 } },
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     vertexShader: `
+      attribute float tint;
       uniform float uScale;
       uniform float uDusk;
+      uniform float uNight;
       uniform float uTime;
-      varying float vPower;
+      varying vec3 vPower;
       void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vec3 p = position;
+        float power = smoothstep(0.2, 0.9, uDusk) * (0.93 + 0.07 * sin(uTime * 7.0 + position.x * 3.0));
+        float size = 2.5;
+        vec3 color = mix(vec3(1.0, 0.58, 0.2), vec3(1.0, 0.2, 0.06), step(0.5, tint));
+        if (tint > 1.5) {
+          float seed = position.x * 1.7 + position.z * 2.3;
+          p += vec3(sin(uTime * 0.7 + seed), sin(uTime * 0.9 + seed * 2.0) * 0.6, cos(uTime * 0.6 + seed * 1.3)) * 1.1;
+          // Fireflies in one tree blink almost together.
+          power = uNight * smoothstep(0.15, 0.95, sin(uTime * 2.4 + position.x * 0.12 + sin(seed) * 0.7));
+          size = 0.62;
+          color = vec3(0.72, 1.0, 0.25);
+        }
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mv;
-        float flicker = 0.93 + 0.07 * sin(uTime * 7.0 + position.x * 3.0);
-        vPower = smoothstep(0.2, 0.9, uDusk) * flicker * smoothstep(330.0, 90.0, -mv.z);
-        gl_PointSize = vPower > 0.01 ? 2.5 * uScale / max(1.0, -mv.z) : 0.0;
+        // Long rows of lanterns must not add up to one white cloud.
+        if (tint > 0.5 && tint < 1.5) {
+          size = 1.9;
+          power *= mix(0.12, 0.5, smoothstep(75.0, 12.0, -mv.z));
+        }
+        power *= smoothstep(330.0, 90.0, -mv.z) * mix(1.0, 0.45, uNight * smoothstep(25.0, 110.0, -mv.z));
+        vPower = color * power;
+        gl_PointSize = power > 0.01 ? size * uScale / max(1.0, -mv.z) : 0.0;
       }`,
     fragmentShader: `
-      varying float vPower;
+      varying vec3 vPower;
       void main() {
         float r = length(gl_PointCoord * 2.0 - 1.0);
         float a = pow(max(0.0, 1.0 - r), 2.6);
-        gl_FragColor = vec4(vec3(1.0, 0.58, 0.2) * a * vPower * 1.1, 1.0);
+        gl_FragColor = vec4(vPower * a * 1.1, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
-  });
+  }));
   Object.assign(material.uniforms, sky);
   const points = new THREE.Points(g, material);
   points.frustumCulled = false;
   points.renderOrder = 3;
   return { points, resize: (height, fov) => (material.uniforms.uScale.value = height / Math.tan((fov * Math.PI) / 360)) };
+}
+
+/** Falling rain in a box that travels with the camera. */
+export function makeRain(count: number): THREE.Mesh {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  const seed = new Float32Array(count * 4);
+  for (let i = 0; i < seed.length; i++) seed[i] = Math.random();
+  g.setAttribute('seed', new THREE.InstancedBufferAttribute(seed, 4));
+  g.instanceCount = count;
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      attribute vec4 seed;
+      uniform float uTime;
+      varying float vFade;
+      void main() {
+        vec3 box = vec3(34.0, 15.0, 34.0);
+        float speed = 15.0 + seed.w * 5.0;
+        vec3 p = seed.xyz * box + vec3(uTime * 2.2, -uTime * speed, uTime * 0.8);
+        vec3 low = vec3(cameraPosition.x - box.x * 0.5, 0.0, cameraPosition.z - box.z * 0.5);
+        p = low + mod(p - low, box);
+        vec3 fall = normalize(vec3(2.2, -speed, 0.8));
+        vec3 to = normalize(cameraPosition - p);
+        vec3 side = normalize(cross(fall, to));
+        float dist = distance(p, cameraPosition);
+        p += side * position.x * (0.006 + dist * 0.00045) - fall * position.y * (0.55 + seed.w * 0.4);
+        vFade = smoothstep(1.0, 4.0, dist) * smoothstep(20.0, 9.0, dist) * (0.35 + 0.65 * position.y);
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+      }`,
+    fragmentShader: `
+      varying float vFade;
+      uniform vec3 uLow;
+      void main() {
+        gl_FragColor = vec4(mix(uLow, vec3(1.0), 0.55), vFade * 0.34);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  Object.assign(material.uniforms, sky);
+  const mesh = new THREE.Mesh(g, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 5;
+  mesh.layers.set(ABOVE);
+  return mesh;
 }
 
 /** Egrets flying home over the river. */

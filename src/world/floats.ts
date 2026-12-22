@@ -20,7 +20,7 @@ const ship = (seed: number, draw: (b: Builder) => void) => {
 
 const SKIN = ['#a8714b', '#c08a5e', '#8f5d3e'];
 
-function sitting(b: Builder, at: [number, number, number], shirt: string, i: number) {
+export function sitting(b: Builder, at: [number, number, number], shirt: string, i: number) {
   b.box(0.42, 0.3, 0.4, '#33424a', { at: [at[0], at[1] + 0.15, at[2]] });
   b.tube(0.15, 0.2, 0.55, shirt, { at: [at[0], at[1] + 0.55, at[2]], sides: 6 });
   b.ball(0.15, SKIN[i % 3], { at: [at[0], at[1] + 0.98, at[2]], detail: 0 });
@@ -138,6 +138,26 @@ const barge = (seed: number) =>
     b.box(3.6, 0.2, 4, C.merah, { at: [8.4, 3.9, 0] });
   });
 
+/** Rakit: logs tied together, with a hut for the men who steer them down to the sawmill. */
+function raft(seed: number): THREE.BufferGeometry {
+  const b = new Builder(seed);
+  for (let i = 0; i < 7; i++) {
+    const x = -1.85 + i * 0.62;
+    b.tube(0.29, 0.33, 18.2 - (i % 3) * 0.8, i % 2 ? '#8a5636' : '#75462c', { at: [x, 0.06, (i % 2) * 0.3], turn: [Math.PI / 2, 0, 0], sides: 8 });
+    b.tube(0.28, 0.28, 0.05, '#d2a46c', { at: [x, 0.06, 9.1 - (i % 3) * 0.4 + (i % 2) * 0.3], turn: [Math.PI / 2, 0, 0], sides: 8 });
+  }
+  for (const z of [-7, -2.4, 2.4, 7]) b.box(4.3, 0.16, 0.24, C.kayuTua, { at: [0, 0.42, z] });
+  b.box(2.6, 1.5, 3, '#b88f5e', { at: [0, 1.2, 3.4] });
+  b.within([0, 1.9, 3.4], Math.PI / 2, () => b.roof(3.8, 1, 3.4, '#b89a5c'));
+  b.box(0.8, 1.1, 0.06, C.kayuTua, { at: [0, 1, 1.88] });
+  sitting(b, [0.7, 0.42, -0.4], C.merah, 1);
+  sitting(b, [-0.9, 0.42, -4.2], C.kuning, 0);
+  b.bar([-1.3, 0.6, 8], [1.6, 2.6, 6], 0.09, C.kayu);
+  b.box(0.05, 1.4, 0.05, C.gading, { at: [0, 3.2, 3.4] });
+  b.box(0.7, 0.42, 0.03, C.merah, { at: [0.38, 3.65, 3.4], sway: 0.2 });
+  return b.build();
+}
+
 const MOORED = [['#1f7a56', '#f2b632'], ['#c7362a', '#f6e3b4'], ['#2c6b8f', '#f3ecd8'], ['#8a5a3a', '#d2a46c']] as const;
 
 /** Small sampan at its pole. */
@@ -154,6 +174,7 @@ export function floating(o: Obstacle): THREE.BufferGeometry {
     case 'wisata': return built.tourBoat().rotateY(Math.PI / 2);
     case 'bandong': return bandong(seed);
     case 'klotok': return klotok(seed);
+    case 'rakit': return raft(seed);
     case 'keramba': return keramba(seed);
     case 'lanting': return lanting(seed);
     default: throw new Error(`Nothing to draw for ${o.kind}`);
