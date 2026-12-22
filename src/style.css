@@ -1,0 +1,226 @@
+@import '@fontsource-variable/league-spartan/wght.css';
+
+/* Colors of the palace and the mosque: yellow walls, green window frames. */
+:root {
+  --kuning: #f2b632;
+  --terang: #ffd876;
+  --tinta: #0f3a31;
+  --hijau: #1f7a56;
+  --gading: #fff3d2;
+  --merah: #b3271d;
+  --tepi: clamp(10px, 1.7vmin, 20px);
+  --bawah: 40vh;
+  --kiri: var(--tepi);
+  --gerak: cubic-bezier(0.72, 0, 0.16, 1);
+  font-family: 'League Spartan Variable', 'Arial Narrow', system-ui, sans-serif;
+  color: var(--tinta);
+  background: var(--kuning);
+  -webkit-text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; font-size: 1.125rem; line-height: 1.3; }
+
+#sungai { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.9s; touch-action: none; }
+.siap #sungai { opacity: 1; }
+
+/* The title is a printed poster. When a race starts its margins open up and the picture takes over. */
+.bingkai {
+  position: fixed;
+  inset: var(--tepi) var(--tepi) var(--bawah) var(--kiri);
+  box-shadow: 0 0 0 200vmax var(--kuning);
+  pointer-events: none;
+  transition: inset 0.95s var(--gerak);
+}
+[data-layar='balap'] .bingkai { inset: -6px; }
+
+.papan {
+  position: fixed;
+  inset: auto 0 0;
+  padding: calc(var(--tepi) * 1.3) calc(var(--tepi) + env(safe-area-inset-right)) calc(var(--tepi) * 1.3 + env(safe-area-inset-bottom)) calc(var(--tepi) + env(safe-area-inset-left));
+  display: grid;
+  gap: clamp(16px, 2vw, 30px);
+  transition: transform 0.95s var(--gerak), visibility 0.95s;
+}
+[data-layar='balap'] .papan { transform: translateY(105%); visibility: hidden; }
+
+.merek { display: grid; gap: clamp(8px, 1.3vw, 20px); }
+.cerita { display: grid; gap: 6px; }
+.kata { display: block; width: 100%; height: auto; }
+.huruf { fill: var(--tinta); }
+/* The letters float: a wave cuts through them at the water line. */
+.ombak { fill: none; stroke: var(--kuning); stroke-width: 4.5; animation: hanyut 5s linear infinite; }
+@keyframes hanyut { to { transform: translateX(60px); } }
+
+.mulai { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr) minmax(220px, 0.8fr); gap: 14px clamp(20px, 3vw, 48px); align-items: center; }
+.ajakan { font-size: clamp(1.2rem, 1.75vw, 1.6rem); font-weight: 500; line-height: 1.16; text-wrap: balance; }
+.ajakan strong { font-weight: 750; }
+
+.tingkat { border: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); box-shadow: inset 0 0 0 2.5px var(--tinta); }
+.tingkat legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tingkat label { position: relative; cursor: pointer; }
+.tingkat input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.tingkat span { display: grid; place-items: center; min-height: 46px; padding-top: 3px; font-weight: 600; font-size: 1.125rem; }
+.tingkat label + label span { border-left: 2.5px solid var(--tinta); }
+.tingkat input:checked + span { background: var(--tinta); color: var(--terang); }
+.tingkat input:focus-visible + span { outline: 3px solid var(--merah); outline-offset: 3px; }
+.tingkat label:hover input:not(:checked) + span { background: var(--terang); }
+
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 3px solid var(--merah); outline-offset: 3px; }
+.utama { min-height: 58px; padding: 6px 24px 2px; background: var(--merah); color: var(--gading); font-weight: 700; font-size: 1.45rem; transition: background 0.15s, translate 0.15s; }
+.utama:hover:enabled { background: #921c14; }
+.utama:active:enabled, .kedua:active { translate: 0 2px; }
+.utama:disabled { background: var(--tinta); color: var(--terang); cursor: progress; }
+.kedua { min-height: 48px; padding: 4px 18px 0; box-shadow: inset 0 0 0 2.5px var(--tinta); font-weight: 600; }
+.kedua:hover { background: var(--terang); }
+.cara { font-size: 1.0625rem; font-weight: 500; line-height: 1.25; }
+.tautan { grid-column: -2; justify-self: start; padding: 8px 0; text-decoration: underline; text-underline-offset: 4px; font-weight: 600; }
+
+.hasil { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(300px, 370px); gap: 14px clamp(24px, 3.2vw, 64px); align-items: end; }
+.lanjutan { display: grid; gap: 16px; }
+.hasil h2 { font-size: clamp(3rem, 7.6vw, 8rem); font-weight: 800; line-height: 0.8; letter-spacing: -0.045em; outline: none; padding-top: 0.08em; }
+.hasil .catatan { font-size: clamp(1.7rem, 3.3vw, 3rem); font-weight: 650; letter-spacing: -0.02em; line-height: 1; margin-top: 0.35em; font-variant-numeric: tabular-nums; }
+.hasil .kabar { font-size: clamp(1.15rem, 1.7vw, 1.5rem); font-weight: 500; line-height: 1.2; max-width: 44ch; text-wrap: balance; }
+.aksi { display: flex; flex-wrap: wrap; gap: 10px; }
+.tantang { display: grid; gap: 8px; }
+.tantang label { font-weight: 600; }
+.tantang div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.tantang input { font: inherit; font-weight: 600; color: var(--tinta); min-height: 48px; min-width: 0; padding: 4px 14px 0; border: 0; background: var(--gading); border-radius: 0; user-select: text; -webkit-user-select: text; }
+.tantang input::placeholder { color: #5c6f5f; font-weight: 500; }
+.tantang [role='status'] { font-weight: 500; }
+.tantang [role='status']:empty { display: none; }
+[data-layar='hasil'] .merek, [data-layar='hasil'] .mulai { display: none; }
+
+/* During the race: pieces of the poster stay on the edges of the screen. */
+.hud { position: fixed; inset: 0; pointer-events: none; font-variant-numeric: tabular-nums; animation: masuk 0.6s 0.5s both; }
+@keyframes masuk { from { opacity: 0; } }
+.tab { position: absolute; top: 0; background: var(--kuning); display: flex; align-items: center; min-height: 58px; padding: calc(env(safe-area-inset-top) + 8px) 16px 2px; }
+.posisi { left: 0; gap: 8px; padding-left: calc(env(safe-area-inset-left) + 18px); }
+.posisi strong { font-size: 2.9rem; font-weight: 800; line-height: 0.9; letter-spacing: -0.04em; min-width: 0.62em; text-align: center; }
+.posisi.naik strong { animation: loncat 0.45s; }
+@keyframes loncat { 40% { transform: translateY(-5px) scale(1.24); } }
+.posisi span { font-weight: 600; }
+.waktu { right: 0; gap: 6px; padding-right: calc(env(safe-area-inset-right) + 58px); padding-left: 18px; }
+.waktu strong { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; min-width: 4.1ch; }
+.waktu .bulat { pointer-events: auto; }
+.lintang { left: 50%; translate: -50% 0; width: min(560px, 44vw); flex-direction: column; align-items: stretch; background: var(--tinta); color: var(--gading); padding: calc(env(safe-area-inset-top) + 13px) 18px 0; gap: 3px; }
+.lintang p { display: flex; align-items: baseline; justify-content: center; gap: 10px; }
+.lintang strong { font-size: 2.05rem; font-weight: 700; line-height: 1; letter-spacing: -0.02em; color: var(--terang); }
+.mistar { position: relative; height: 18px; margin-bottom: 8px; }
+.mistar::before { content: ''; position: absolute; inset: 11px 0 auto; height: 3px; background: rgb(255 243 210 / 0.35); }
+.mistar i { position: absolute; top: 7px; width: 2px; height: 11px; background: rgb(255 243 210 / 0.55); }
+.mistar i:last-of-type { width: 5px; top: 2px; height: 19px; background: var(--kuning); translate: -5px 0; }
+/* Little boats seen from above. */
+.mistar b { position: absolute; left: 0; top: 7px; width: 18px; height: 10px; margin-left: -9px; background: var(--warna); clip-path: polygon(0 50%, 22% 8%, 62% 0, 100% 50%, 62% 100%, 22% 92%); will-change: transform; }
+.mistar b.kamu { width: 28px; height: 15px; margin-left: -14px; top: 5px; z-index: 1; background: var(--kuning); }
+.mistar b.bayangan { background: var(--gading); }
+
+.bulat { width: 44px; height: 44px; display: grid; place-items: center; }
+.bulat svg { width: 26px; height: 26px; fill: currentColor; stroke: none; }
+.suara { position: fixed; top: calc(var(--tepi) + 6px + env(safe-area-inset-top)); right: calc(var(--tepi) + 6px + env(safe-area-inset-right)); background: var(--kuning); transition: top 0.9s var(--gerak), right 0.9s var(--gerak); }
+.suara .gelombang, .suara .bisu { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.suara[aria-pressed='true'] .bisu, .suara[aria-pressed='false'] .gelombang { display: none; }
+[data-layar='balap'] .suara { top: calc(env(safe-area-inset-top) + 9px); right: calc(env(safe-area-inset-right) + 6px); }
+.waktu #jeda-tombol { margin-right: -6px; }
+
+.tempat { position: absolute; left: 0; top: 92px; max-width: min(78vw, 420px); padding: 11px 20px 7px calc(env(safe-area-inset-left) + 18px); background: var(--tinta); color: var(--gading); font-weight: 600; font-size: 1.3rem; line-height: 1.12; transform: translateX(-102%); transition: transform 0.55s var(--gerak); }
+.tempat.ada { transform: none; }
+.hitung { position: absolute; inset: 25% 0 auto; text-align: center; font-weight: 850; font-size: clamp(6rem, 26vmin, 15rem); line-height: 1; letter-spacing: -0.05em; color: var(--kuning); -webkit-text-stroke: 0.09em var(--tinta); paint-order: stroke fill; }
+.hitung.baru { animation: dentum 0.85s both; }
+@keyframes dentum { 0% { transform: scale(1.5); opacity: 0; } 18% { transform: none; opacity: 1; } 70% { opacity: 1; } 100% { opacity: 0; transform: scale(0.94); } }
+.petunjuk { position: absolute; left: 50%; top: 108px; translate: -50% 0; width: max-content; max-width: min(88vw, 560px); text-wrap: balance; padding: 10px 18px 6px; background: var(--gading); font-weight: 600; font-size: 1.2rem; line-height: 1.18; text-align: center; opacity: 0; transition: opacity 0.35s; }
+.petunjuk.ada { opacity: 1; }
+
+.dayung { position: absolute; inset: auto 0 calc(env(safe-area-inset-bottom) + 18px); display: flex; justify-content: center; align-items: center; gap: 20px; }
+.sisi { position: relative; width: 92px; height: 92px; }
+.sisi svg { width: 100%; height: 100%; display: block; }
+.sisi circle { fill: none; stroke-width: 7; }
+.sisi .alas { fill: rgb(15 58 49 / 0.72); stroke: rgb(255 243 210 / 0.28); }
+.sisi .isi { stroke: var(--gading); stroke-dasharray: var(--isi, 0) 2; rotate: -90deg; transform-origin: center; }
+.sisi path { fill: none; stroke: var(--gading); stroke-width: 8; stroke-linejoin: round; stroke-linecap: round; }
+.sisi.kini .alas { fill: var(--kuning); }
+.sisi.kini .isi { stroke: var(--tinta); }
+.sisi.kini path { stroke: var(--tinta); }
+.sisi.tekan svg { scale: 0.9; }
+.sisi span { position: absolute; left: 50%; bottom: 100%; translate: -50% 0; padding-bottom: 2px; font-weight: 750; font-size: 1.25rem; white-space: nowrap; color: var(--gading); -webkit-text-stroke: 4px var(--tinta); paint-order: stroke fill; opacity: 0; }
+.sisi span.baru { animation: kata 0.6s both; }
+.sisi span.pas { color: var(--kuning); }
+@keyframes kata { 0% { transform: translateY(10px); opacity: 0; } 20% { transform: none; opacity: 1; } 65% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Rhythm is shown as the gills of the corak insang weave: they open from the middle outwards. */
+.irama { display: flex; align-items: center; gap: 3px; padding: 11px 12px; background: rgb(15 58 49 / 0.72); }
+.irama svg { width: 14px; height: 38px; fill: rgb(255 243 210 / 0.24); transition: fill 0.18s; }
+.irama svg.nyala { fill: var(--kuning); }
+.irama.penuh svg.nyala { fill: var(--terang); }
+
+.jeda { margin: auto; border: 0; padding: 26px; background: var(--kuning); color: var(--tinta); width: min(88vw, 360px); }
+.jeda[open] { display: grid; gap: 12px; }
+.jeda h2 { font-size: 1.9rem; font-weight: 750; line-height: 1; letter-spacing: -0.02em; margin-bottom: 8px; }
+.jeda::backdrop { background: rgb(15 58 49 / 0.55); }
+.gagal { position: fixed; inset: auto var(--tepi) var(--tepi); padding: 16px 18px 12px; background: var(--gading); font-weight: 600; z-index: 3; }
+
+@media (min-width: 761px) {
+  .merek { grid-template-columns: 470fr 566fr; column-gap: 3.6%; }
+}
+
+@media (max-width: 760px) {
+  .papan { gap: 18px; }
+  .mulai { grid-template-columns: minmax(0, 1fr); }
+  .tautan { grid-column: auto; }
+  .cerita { gap: 8px; }
+  .ajakan { font-size: 1.22rem; }
+  .hasil { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .hasil .angka { display: flex; align-items: end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .hasil h2 { font-size: clamp(3.2rem, 17vw, 5rem); }
+  .hasil .catatan { font-size: 2.1rem; }
+  .aksi { display: grid; grid-template-columns: 1fr 1fr; }
+  .aksi .utama { grid-column: 1 / -1; }
+
+  .tab { min-height: 52px; }
+  .posisi strong { font-size: 2.5rem; }
+  .waktu strong { font-size: 1.5rem; }
+  .waktu { padding-left: 12px; }
+  .lintang { top: calc(env(safe-area-inset-top) + 52px); width: 100%; padding: 11px 20px 0; min-height: 0; }
+  .lintang strong { font-size: 1.8rem; }
+  .tempat { top: calc(env(safe-area-inset-top) + 132px); }
+  .petunjuk { top: calc(env(safe-area-inset-top) + 136px); }
+}
+
+/* Thumbs reach the corners, so the paddles go there. */
+@media (pointer: coarse) {
+  .dayung { justify-content: space-between; padding: 0 calc(env(safe-area-inset-right) + 22px) 0 calc(env(safe-area-inset-left) + 22px); gap: 8px; }
+  .sisi { width: 104px; height: 104px; }
+  .irama { padding: 9px; gap: 2px; }
+  .irama svg { width: 10px; height: 30px; }
+}
+
+/* A phone on its side: poster text on the left, picture on the right. */
+@media (orientation: landscape) and (max-height: 560px) {
+  .papan { inset: 0 auto 0 0; width: min(52vw, 460px); align-content: center; gap: 14px; overflow-y: auto; }
+  .merek { grid-template-columns: 470fr 566fr; column-gap: 3.6%; }
+  .mulai { grid-template-columns: minmax(0, 1fr); }
+  .tautan { grid-column: auto; }
+  [data-layar='balap'] .papan { transform: translateX(-105%); }
+  .ajakan { font-size: 1.1rem; }
+  .mulai { gap: 10px; }
+  .utama { min-height: 50px; font-size: 1.3rem; }
+  .hasil { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .aksi { display: grid; grid-template-columns: 1.2fr 1fr 1fr; }
+  .aksi .utama { grid-column: auto; }
+  .aksi button { padding-inline: 4px; font-size: 1.0625rem; }
+  .hasil h2 { font-size: 3.2rem; }
+  .hasil .catatan { font-size: 1.8rem; margin-top: 0; }
+  .hasil .angka { display: flex; align-items: end; justify-content: space-between; gap: 14px; }
+  .lintang { top: 0; width: min(400px, 40vw); padding: 9px 14px 0; }
+  .lintang strong { font-size: 1.5rem; }
+  .petunjuk { top: 78px; }
+  .tempat { top: 128px; font-size: 1.1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ombak, .hud, .posisi.naik strong { animation: none; }
+  .bingkai, .papan, .suara, .tempat { transition-duration: 0.01s; }
+}

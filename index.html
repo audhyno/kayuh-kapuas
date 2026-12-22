@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Kayuh Kapuas: balap sampan sampai garis khatulistiwa</title>
+    <meta name="description" content="Game balap sampan 3D di Sungai Kapuas, Pontianak. Kayuh dari Jembatan Kapuas I, lewat Masjid Jami’ dan Pelabuhan Dwikora, sampai garis khatulistiwa. Main langsung di HP atau laptop." />
+    <meta name="theme-color" content="#f2b632" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="id_ID" />
+    <meta property="og:title" content="Kayuh Kapuas" />
+    <meta property="og:description" content="Balap sampan di Sungai Kapuas sampai garis khatulistiwa. Main langsung di HP atau laptop." />
+    <meta property="og:image" content="%SITE%/kartu.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:url" content="%SITE%/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="%SITE%/" />
+    <link rel="icon" href="/ikon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/ikon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body data-layar="judul">
+    <canvas id="sungai" aria-hidden="true"></canvas>
+    <div class="bingkai" aria-hidden="true"></div>
+
+    <section class="hud" aria-label="Balapan" hidden>
+      <div class="tab posisi"><strong id="posisi">1</strong><span>dari 5</span></div>
+      <div class="tab lintang">
+        <p><strong id="lintang">0°02′35,2″</strong> <span id="belahan">lintang selatan</span></p>
+        <div class="mistar" id="mistar"></div>
+      </div>
+      <div class="tab waktu">
+        <strong id="waktu">0:00,0</strong>
+        <button type="button" class="bulat" id="jeda-tombol" aria-label="Jeda"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" /></svg></button>
+      </div>
+      <p class="tempat" id="tempat"></p>
+      <p class="hitung" id="hitung"></p>
+      <p class="petunjuk" id="petunjuk"></p>
+      <div class="dayung">
+        <div class="sisi" id="kiri"><svg viewBox="0 0 88 88" aria-hidden="true"><circle class="alas" cx="44" cy="44" r="39" /><circle class="isi" cx="44" cy="44" r="39" pathLength="1" /><path d="M54 24 31 44l23 20" /></svg><span></span></div>
+        <div class="irama" role="meter" aria-label="Irama" aria-valuemin="0" aria-valuemax="100" id="irama"></div>
+        <div class="sisi" id="kanan"><svg viewBox="0 0 88 88" aria-hidden="true"><circle class="alas" cx="44" cy="44" r="39" /><circle class="isi" cx="44" cy="44" r="39" pathLength="1" /><path d="m34 24 23 20-23 20" /></svg><span></span></div>
+      </div>
+    </section>
+
+    <main class="papan">
+      <h1 class="merek" aria-label="Kayuh Kapuas">
+        <svg class="kata satu" viewBox="0 0 470 100" aria-hidden="true">
+          <g class="huruf">
+            <path d="M0 0H26V100H0ZM31 50 57 0H88L61 50 88 100H57Z" />
+            <path transform="translate(96)" fill-rule="evenodd" d="M0 100V46Q0 0 43 0T86 46V100H60V74H26V100ZM26 52H60V44Q60 25 43 25T26 44Z" />
+            <path transform="translate(192)" d="M0 0H26V30Q26 45 43 45T60 30V0H86V34Q86 63 56 69V100H30V69Q0 63 0 34Z" />
+            <path transform="translate(288)" d="M0 0H26V56Q26 75 43 75T60 56V0H86V56Q86 100 43 100T0 56Z" />
+            <path transform="translate(384)" d="M0 0H26V38H60V0H86V100H60V62H26V100H0Z" />
+          </g>
+          <path class="ombak" d="M-60 80q15-7 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0" />
+        </svg>
+        <svg class="kata dua" viewBox="0 0 566 100" aria-hidden="true">
+          <g class="huruf">
+            <path d="M0 0H26V100H0ZM31 50 57 0H88L61 50 88 100H57Z" />
+            <path transform="translate(96)" fill-rule="evenodd" d="M0 100V46Q0 0 43 0T86 46V100H60V74H26V100ZM26 52H60V44Q60 25 43 25T26 44Z" />
+            <path transform="translate(192)" fill-rule="evenodd" d="M0 0H48Q86 0 86 35T48 70H26V100H0ZM26 25V46H46Q59 46 59 35.5T46 25Z" />
+            <path transform="translate(288)" d="M0 0H26V56Q26 75 43 75T60 56V0H86V56Q86 100 43 100T0 56Z" />
+            <path transform="translate(384)" fill-rule="evenodd" d="M0 100V46Q0 0 43 0T86 46V100H60V74H26V100ZM26 52H60V44Q60 25 43 25T26 44Z" />
+            <path transform="translate(480)" d="M82 0V25H38Q27 25 27 32T38 39H50Q86 39 86 69T48 100H4V75H48Q59 75 59 68.5T48 62H36Q0 62 0 31T38 0Z" />
+          </g>
+          <path class="ombak" d="M-60 80q15-7 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0" />
+        </svg>
+      </h1>
+
+      <form class="mulai" id="mulai">
+        <div class="cerita">
+          <p class="ajakan" id="ajakan">Balap sampan di Sungai Kapuas, dari hulu Jembatan Kapuas&nbsp;I sampai garis khatulistiwa.</p>
+          <p class="cara" id="cara"></p>
+        </div>
+        <fieldset class="tingkat" id="tingkat">
+          <legend>Lawan</legend>
+          <label><input type="radio" name="tingkat" value="0" checked /><span>Santai</span></label>
+          <label><input type="radio" name="tingkat" value="1" /><span>Sengit</span></label>
+          <label><input type="radio" name="tingkat" value="2" /><span>Juara</span></label>
+        </fieldset>
+        <button class="utama" id="tombol-mulai" disabled>Menyiapkan sungai</button>
+        <button type="button" class="tautan" id="tanpa" hidden>Main tanpa tantangan</button>
+      </form>
+
+      <section class="hasil" id="hasil" aria-labelledby="hasil-judul" hidden>
+        <div class="angka">
+          <h2 id="hasil-judul" tabindex="-1"></h2>
+          <p class="catatan" id="hasil-waktu"></p>
+        </div>
+        <div class="lanjutan">
+          <p class="kabar" id="hasil-kabar"></p>
+          <div class="aksi">
+            <button type="button" class="utama" id="lagi">Balapan lagi</button>
+            <button type="button" class="kedua" id="poster">Simpan poster</button>
+            <button type="button" class="kedua" id="ganti">Ganti lawan</button>
+          </div>
+        </div>
+        <form class="tantang" id="tantang">
+          <label for="nama">Tantang teman pakai waktu ini</label>
+          <div><input id="nama" name="nama" maxlength="18" autocomplete="nickname" placeholder="Namamu" required /><button class="kedua">Kirim tantangan</button></div>
+          <p role="status" id="tantang-kabar"></p>
+        </form>
+      </section>
+    </main>
+
+    <button type="button" class="bulat suara" id="suara" aria-pressed="true" aria-label="Suara">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L13 19V5L7.5 9.5z" /><path class="gelombang" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" /><path class="bisu" d="m16 9.5 5 5m0-5-5 5" /></svg>
+    </button>
+
+    <dialog class="jeda" id="jeda" aria-labelledby="jeda-judul">
+      <h2 id="jeda-judul">Balapan dijeda</h2>
+      <button type="button" class="utama" id="lanjut">Lanjut</button>
+      <button type="button" class="kedua" id="ulang">Ulang dari awal</button>
+      <button type="button" class="kedua" id="keluar">Keluar ke judul</button>
+    </dialog>
+
+    <noscript><p class="gagal">Game ini butuh JavaScript. Nyalakan JavaScript di browser, lalu muat ulang halaman.</p></noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

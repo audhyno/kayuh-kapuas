@@ -1,0 +1,14 @@
+{
+  "name": "Kayuh Kapuas",
+  "short_name": "Kayuh",
+  "description": "Balap sampan di Sungai Kapuas sampai garis khatulistiwa.",
+  "lang": "id",
+  "start_url": "/",
+  "display": "fullscreen",
+  "background_color": "#f2b632",
+  "theme_color": "#f2b632",
+  "icons": [
+    { "src": "/ikon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/ikon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
