@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { AFTER, BEFORE, LENGTH, crossCurrent, current, slice, thalweg } from '../sim/river.ts';
+import { inset } from './shore.ts';
 import { SKY_GLSL, sky } from './light.ts';
 
-const COLUMNS = 26;
+const COLUMNS = 32;
 const ROW = 5;
 /** Objects on this layer are not mirrored in the water. */
 export const ABOVE = 1;
@@ -20,10 +21,10 @@ function ribbon(): THREE.BufferGeometry {
     const c = slice(s);
     const main = thalweg(s);
     for (let j = 0; j <= COLUMNS; j++) {
-      const d = -c.left - 5 + ((c.left + c.right + 10) * j) / COLUMNS;
+      const d = -c.left - 11 + ((c.left + c.right + 22) * j) / COLUMNS;
       position.push(c.x + Math.cos(c.h) * d, 0, c.z + Math.sin(c.h) * d);
       // Along, across, distance to the nearest bank.
-      river.push(s, d, Math.min(d + c.left, c.right - d));
+      river.push(s, d, Math.min(d + c.left + inset(s, -1), c.right + inset(s, 1) - d));
       flow.push(main, c.h, current(s, d) + Math.abs(crossCurrent(s)));
       if (i && j) {
         const b = i * (COLUMNS + 1) + j;
@@ -186,6 +187,8 @@ export class Water {
     Object.assign(this.material.uniforms, sky);
     this.mesh = new THREE.Mesh(ribbon(), this.material);
     this.mesh.receiveShadow = true;
+    // Drawn after the hulls have covered their inside.
+    this.mesh.renderOrder = 0.6;
     this.mesh.frustumCulled = false;
     this.mesh.layers.set(ABOVE);
   }

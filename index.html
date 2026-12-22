@@ -26,7 +26,7 @@
     <div class="bingkai" aria-hidden="true"></div>
 
     <section class="hud" aria-label="Balapan" hidden>
-      <div class="tab posisi"><strong id="posisi">1</strong><span>dari 5</span></div>
+      <div class="tab posisi"><strong id="posisi">1</strong><span class="dari">dari 5</span><span class="jeruk"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="11.5" r="7.5" /><path d="M10 5.5C10 2 13 .8 16.5.8 16.5 4.2 13.5 5.5 10 5.5Z" /></svg><b id="jeruk">0</b></span></div>
       <div class="tab lintang">
         <p><strong id="lintang">0°02′35,2″</strong> <span id="belahan">lintang selatan</span></p>
         <div class="mistar" id="mistar"></div>
@@ -37,10 +37,15 @@
       </div>
       <p class="tempat" id="tempat"></p>
       <p class="hitung" id="hitung"></p>
+      <p class="seru" id="seru"></p>
       <p class="petunjuk" id="petunjuk"></p>
       <div class="dayung">
         <div class="sisi" id="kiri"><svg viewBox="0 0 88 88" aria-hidden="true"><circle class="alas" cx="44" cy="44" r="39" /><circle class="isi" cx="44" cy="44" r="39" pathLength="1" /><path d="M54 24 31 44l23 20" /></svg><span></span></div>
-        <div class="irama" role="meter" aria-label="Irama" aria-valuemin="0" aria-valuemax="100" id="irama"></div>
+        <button type="button" class="gas" id="gas" tabindex="-1" aria-label="Gas">
+          <span class="irama" role="meter" aria-label="Irama" aria-valuemin="0" aria-valuemax="100" id="irama"></span>
+          <span class="tenaga" role="meter" aria-label="Tenaga" aria-valuemin="0" aria-valuemax="100" id="tenaga"><i></i><i></i><i></i></span>
+          <span class="ajak" id="ajak">Gas</span>
+        </button>
         <div class="sisi" id="kanan"><svg viewBox="0 0 88 88" aria-hidden="true"><circle class="alas" cx="44" cy="44" r="39" /><circle class="isi" cx="44" cy="44" r="39" pathLength="1" /><path d="m34 24 23 20-23 20" /></svg><span></span></div>
       </div>
     </section>
@@ -75,12 +80,16 @@
           <p class="ajakan" id="ajakan">Balap sampan di Sungai Kapuas, dari hulu Jembatan Kapuas&nbsp;I sampai garis khatulistiwa.</p>
           <p class="cara" id="cara"></p>
         </div>
-        <fieldset class="tingkat" id="tingkat">
-          <legend>Lawan</legend>
-          <label><input type="radio" name="tingkat" value="0" checked /><span>Santai</span></label>
-          <label><input type="radio" name="tingkat" value="1" /><span>Sengit</span></label>
-          <label><input type="radio" name="tingkat" value="2" /><span>Juara</span></label>
-        </fieldset>
+        <div class="pilihan">
+          <fieldset class="tingkat" id="tingkat">
+            <legend>Lawan</legend>
+            <label><input type="radio" name="tingkat" value="0" checked /><span>Santai</span></label>
+            <label><input type="radio" name="tingkat" value="1" /><span>Sengit</span></label>
+            <label><input type="radio" name="tingkat" value="2" /><span>Juara</span></label>
+          </fieldset>
+          <fieldset class="corak" id="corak"><legend>Corak sampan</legend></fieldset>
+        </div>
+        <p class="simpanan" id="simpanan"></p>
         <button class="utama" id="tombol-mulai" disabled>Menyiapkan sungai</button>
         <button type="button" class="tautan" id="tanpa" hidden>Main tanpa tantangan</button>
       </form>

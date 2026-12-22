@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { lerp, random } from '../sim/math.ts';
-import { AFTER, BEFORE, LENGTH, at, slice } from '../sim/river.ts';
+import { locateObstacle, makeObstacles } from '../sim/obstacles.ts';
+import { AFTER, BEFORE, LENGTH, PARIT, at, front, island, slice, zone } from '../sim/river.ts';
 import * as built from './buildings.ts';
-import { Builder, PAINT as C, poster } from './kit.ts';
+import { floating, mooredSampan } from './floats.ts';
+import { Builder, PAINT as C, poster, shape } from './kit.ts';
 import { ABOVE } from './water.ts';
 import * as plants from './plants.ts';
+import { inset } from './shore.ts';
+import { SHOPS, Signs, type Label } from './signs.ts';
 
 type Side = -1 | 1;
 const CHUNK = 150;
@@ -31,6 +35,7 @@ class Scatter {
       const k = this.kinds.get(name)!;
       for (const list of chunks.values()) {
         const mesh = new THREE.InstancedMesh(k.geometry, k.material, list.length);
+        mesh.name = name;
         list.forEach((m, i) => mesh.setMatrixAt(i, m));
         mesh.computeBoundingSphere();
         mesh.castShadow = k.shadow;
@@ -47,41 +52,48 @@ const edge = (s: number, side: Side) => {
   return side < 0 ? c.left : c.right;
 };
 
-/** Spot on the bank: `out` metres inland from the water line. +z looks at the river. */
-export function spot(s: number, side: Side, out: number, y = 0, turn = 0, size = 1): THREE.Matrix4 {
-  const p = at(s, side * (edge(s, side) + out));
-  const face = Math.atan2(-side * Math.cos(p.h), -side * Math.sin(p.h));
-  return new THREE.Matrix4().compose(new THREE.Vector3(p.x, y, p.z), new THREE.Quaternion().setFromAxisAngle(UP, face + turn), new THREE.Vector3(size, size, size));
+/** Distance from the middle for something `out` metres inland, measured square to a slanting bank. */
+function beyond(s: number, side: Side, out: number): number {
+  const slope = (edge(s + 1, side) - edge(s - 1, side)) / 2;
+  const d = edge(s, side) + out * Math.hypot(1, slope);
+  // On the inside of a bend, lines across the river meet at some point. Stay well in front of it.
+  const k = slice(s).k * side;
+  return k > 0 ? Math.min(d, 0.86 / k) : d;
 }
+
 const UP = new THREE.Vector3(0, 1, 0);
+const matrix = (x: number, y: number, z: number, turn: number, size = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(UP, turn), new THREE.Vector3(size, size, size));
+
+/** Spot on the bank: `out` metres inland from the edge of the open water. +z looks at the river. */
+export function spot(s: number, side: Side, out: number, y = 0, turn = 0, size = 1): THREE.Matrix4 {
+  const p = at(s, side * beyond(s, side, out));
+  return matrix(p.x, y, p.z, Math.atan2(-side * Math.cos(p.h), -side * Math.sin(p.h)) + turn, size);
+}
 
 const PROFILE: [number, number, string][] = [
   [-7, -2.4, C.lumpur], [-1.2, -0.35, C.lumpur], [0.6, 0.18, '#7a5a40'], [2.4, 0.72, '#6f7a3e'], [6, 1.02, '#7d9a45'], [18, 1.2, '#6d9142'], [40, 1.4, '#5f863f'], [78, 1.6, '#507a3c'],
 ];
 
-function bank(side: Side): THREE.BufferGeometry {
+/** Ground of painted rows: `rows` gives the points across for every step along the river. */
+function ground(rows: { x: number; y: number; z: number; paint: string }[][], flip: boolean, seed: number): THREE.BufferGeometry {
   const position: number[] = [];
   const color: number[] = [];
   const index: number[] = [];
-  const rnd = random(side + 9);
+  const rnd = random(seed);
   const c = new THREE.Color();
-  const wide = PROFILE.length;
-  let row = 0;
-  for (let s = -BEFORE + 2; s < LENGTH + AFTER - 6; s += 5, row++) {
-    PROFILE.forEach(([out, y, paint], j) => {
-      const rough = j > 1 ? (rnd() - 0.5) * 0.3 : 0;
-      const p = at(s, side * (edge(s, side) + out + (j > 0 && j < 5 ? Math.sin(s * 0.23 + j) * 0.7 : 0)));
-      position.push(p.x, y + rough, p.z);
-      c.set(paint).multiplyScalar(0.94 + rnd() * 0.12);
+  const wide = rows[0].length;
+  rows.forEach((row, i) =>
+    row.forEach((p, j) => {
+      position.push(p.x, p.y, p.z);
+      c.set(p.paint).multiplyScalar(0.94 + rnd() * 0.12);
       color.push(c.r, c.g, c.b);
-      if (row && j) {
-        const b = row * wide + j;
-        const a = b - wide;
-        if (side > 0) index.push(a - 1, a, b, a - 1, b, b - 1);
-        else index.push(a - 1, b, a, a - 1, b - 1, b);
-      }
-    });
-  }
+      if (!i || !j) return;
+      const b = i * wide + j;
+      const a = b - wide;
+      if (flip) index.push(a - 1, b, a, a - 1, b - 1, b);
+      else index.push(a - 1, a, b, a - 1, b, b - 1);
+    }),
+  );
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
@@ -92,276 +104,553 @@ function bank(side: Side): THREE.BufferGeometry {
   return g;
 }
 
+function bank(side: Side): THREE.BufferGeometry {
+  const rnd = random(side + 9);
+  const rows = [];
+  for (let s = -BEFORE + 2; s < LENGTH + AFTER - 6; s += 5) {
+    const back = inset(s, side);
+    rows.push(PROFILE.map(([out, y, paint], j) => {
+      const wobble = j > 1 && j < 5 ? Math.sin(s * 0.23 + j) * 0.7 : 0;
+      const p = at(s, side * beyond(s, side, out + back + wobble));
+      return { x: p.x, y: y + (j > 1 ? (rnd() - 0.5) * 0.3 : 0), z: p.z, paint };
+    }));
+  }
+  return ground(rows, side < 0, side + 19);
+}
+
+/** The island between the last bend and the canal. */
+function islet(): THREE.BufferGeometry {
+  const rows = [];
+  const across: [number, number, string][] = [[0, -1.6, C.lumpur], [0.35, -0.3, C.lumpur], [1.5, 0.35, '#7a5a40'], [3.4, 0.85, '#6f7a3e']];
+  for (let s = PARIT.from - 2; s < PARIT.to + 3; s += 2.5) {
+    const i = island(s);
+    const wide = i ? i.outer - i.inner : 0;
+    if (!i || wide < 0.6) continue;
+    const k = Math.min(1, wide / 7.4);
+    const line = [...across.map(([out, y, paint]) => ({ d: i.inner + out * k, y: y * (y > 0 ? k : 1), paint })), { d: (i.inner + i.outer) / 2, y: 1 * k, paint: '#7d9a45' }, ...across.toReversed().map(([out, y, paint]) => ({ d: i.outer - out * k, y: y * (y > 0 ? k : 1), paint }))];
+    rows.push(line.map((q) => {
+      const p = at(s, -q.d);
+      return { x: p.x, y: q.y, z: p.z, paint: q.paint };
+    }));
+  }
+  return ground(rows, true, 77);
+}
+
+/** One builder for every stretch of river, so that only the visible part is drawn. */
+class Stretches {
+  private readonly list = new Map<number, Builder>();
+
+  at(s: number): Builder {
+    const key = Math.floor(s / CHUNK);
+    let b = this.list.get(key);
+    if (!b) this.list.set(key, (b = new Builder(key + 50)));
+    return b;
+  }
+
+  addTo(group: THREE.Object3D, material: THREE.Material, name: string) {
+    for (const b of this.list.values()) {
+      if (b.empty) continue;
+      const m = new THREE.Mesh(b.build(), material);
+      m.name = name;
+      m.castShadow = m.receiveShadow = true;
+      group.add(m);
+    }
+  }
+}
+
+export interface Battery {
+  /** Where on the river it stands. */
+  s: number;
+  mouths: THREE.Vector3[];
+  /** Direction of the shots. */
+  toward: THREE.Vector3;
+}
+
 export interface Scenery {
   group: THREE.Group;
-  /** Mouths of the cannons at the start and at the finish. */
-  cannons: { start: THREE.Vector3[]; finish: THREE.Vector3[] };
+  /** Log cannons at the start, along the way and at the finish. */
+  cannons: { start: THREE.Vector3[]; finish: THREE.Vector3[]; way: Battery[] };
   /** Lights that glow at dusk. */
   lamps: THREE.Vector3[];
 }
+
+/** Distance in front of the houses that the boardwalk takes. */
+const WALK = 1.9;
+const DECK = 1.46;
+/** Where cannons stand: river metre and side. Nothing else is planted there. */
+const BATTERIES: [number, Side][] = [[30, -1], [1262, -1], [1268, 1], [664, 1], [1126, -1]];
 
 export function makeScenery(detail: number): Scenery {
   const group = new THREE.Group();
   const lamps: THREE.Vector3[] = [];
   const solid = poster();
   const leafy = poster({ sway: true, side: THREE.DoubleSide });
+  // Shapes that are drawn many times have their own paint: switching back and forth costs time.
+  const manySolid = poster();
+  const manyLeafy = poster({ sway: true, side: THREE.DoubleSide });
   const lively = poster({ jump: true });
   const rnd = random(2026);
   const scatter = new Scatter();
+  const land = new Stretches();
+  const cloth = new Stretches();
+  const signs = new Signs();
 
-  for (const side of [-1, 1] as const) {
-    const mesh = new THREE.Mesh(bank(side), solid);
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    group.add(mesh);
+  for (const [geometry, name] of [[bank(-1), 'tepi kiri'], [bank(1), 'tepi kanan'], [islet(), 'pulau']] as const) {
+    const m = new THREE.Mesh(geometry, solid);
+    m.name = name;
+    m.receiveShadow = true;
+    m.frustumCulled = name === 'pulau';
+    group.add(m);
   }
 
-  for (let i = 0; i < 3; i++) scatter.kind(`kelapa${i}`, plants.coconut(11 + i, 7.5 + i * 2.1), leafy);
-  for (let i = 0; i < 2; i++) scatter.kind(`nipah${i}`, plants.nipah(21 + i), leafy);
-  scatter.kind('pohon0', plants.tree(31, 9, ['#4c8a41', '#6fa345']), leafy);
-  scatter.kind('pohon1', plants.tree(32, 11.5, ['#2f6d49', '#4a8a45']), leafy);
-  scatter.kind('pohon2', plants.tree(33, 7.5, ['#7fa53f', '#5e9440']), leafy);
-  scatter.kind('semak', plants.bush(41), leafy, false, false);
-  scatter.kind('pisang', plants.banana(42), leafy, false);
-  scatter.kind('rimbun0', plants.grove(43), leafy, false);
-  scatter.kind('rimbun1', plants.grove(44), leafy, false);
-  scatter.kind('jauh', plants.grove(45, 6), leafy, false, false);
-  for (let i = 0; i < 8; i++) scatter.kind(`rumah${i}`, built.house(i + 1), solid);
-  for (let i = 0; i < 3; i++) scatter.kind(`ruko${i}`, built.shops(i + 1), solid);
+  for (let i = 0; i < 3; i++) scatter.kind(`kelapa${i}`, plants.coconut(11 + i, 7.5 + i * 2.1), manyLeafy);
+  for (let i = 0; i < 2; i++) scatter.kind(`nipah${i}`, plants.nipah(21 + i), manyLeafy);
+  scatter.kind('pohon0', plants.tree(31, 9, ['#4c8a41', '#6fa345']), manyLeafy);
+  scatter.kind('pohon1', plants.tree(32, 11.5, ['#2f6d49', '#4a8a45']), manyLeafy);
+  scatter.kind('pohon2', plants.tree(33, 7.5, ['#7fa53f', '#5e9440']), manyLeafy);
+  scatter.kind('semak', plants.bush(41), manyLeafy, false, false);
+  scatter.kind('pisang', plants.banana(42), manyLeafy, false);
+  scatter.kind('rimbun0', plants.grove(43), manyLeafy, false);
+  scatter.kind('rimbun1', plants.grove(44), manyLeafy, false);
+  scatter.kind('jauh', plants.grove(45, 6), manyLeafy, false, false);
+  for (let i = 0; i < 8; i++) scatter.kind(`rumah${i}`, built.house(i + 1), manySolid);
+  const shopSigns: built.SignSpot[][] = [[], [], []];
+  for (let i = 0; i < 3; i++) scatter.kind(`ruko${i}`, built.shops(i + 1, shopSigns[i]), manySolid);
   for (let i = 0; i < 6; i++) scatter.kind(`orang${i}`, built.person(i), lively, false);
-  for (let i = 0; i < 3; i++) scatter.kind(`gudang${i}`, built.warehouse(i), solid);
+  for (let i = 0; i < 3; i++) scatter.kind(`gudang${i}`, built.warehouse(i), manySolid);
+  for (let i = 0; i < 4; i++) scatter.kind(`sampan${i}`, mooredSampan(i), manySolid);
 
+  const nearCannons = (s: number, side: Side, room = 11) => BATTERIES.some(([from, on]) => on === side && Math.abs(from - s) < room);
   const put = (name: string, s: number, side: Side, out: number, y = 0, turn = 0, size = 1) => scatter.put(name, s, spot(s, side, out, y, turn, size));
   const crowd = (from: number, to: number, side: Side, out: number, y: number, gap: number) => {
-    for (let s = from; s < to; s += gap * (0.6 + rnd() * 0.8) * (detail > 0 ? 1.15 : 1.7)) put(`orang${Math.floor(rnd() * 6)}`, s, side, out + (rnd() - 0.5) * 1.1, y, (rnd() - 0.5) * 0.9, 0.95 + rnd() * 0.18);
+    for (let s = from; s < to; s += gap * (0.6 + rnd() * 0.8) * (detail > 0 ? 1.15 : 1.7)) put(`orang${Math.floor(rnd() * 6)}`, s, side, out + (rnd() - 0.5) * 0.8, y, (rnd() - 0.5) * 0.9, 0.95 + rnd() * 0.18);
+  };
+  const light = (m: THREE.Matrix4, x: number, y: number, z: number) => lamps.push(new THREE.Vector3(x, y, z).applyMatrix4(m));
+  let shop = 0;
+  const nextShop = (): Label => SHOPS[shop++ % SHOPS.length];
+  const street = (s: number, side: Side, out: number, y: number) => {
+    const i = Math.floor(rnd() * 3);
+    const m = spot(s, side, out, y);
+    scatter.put(`ruko${i}`, s, m);
+    for (const p of shopSigns[i]) signs.add(nextShop(), m, p.wide, [p.x, p.y, p.z]);
   };
 
-  /** What stands along the water, from the start to well past the finish. */
-  const zone = (s: number, side: Side): 'hutan' | 'kampung' | 'kota' | 'taman' | 'dermaga' | 'keraton' | 'muara' | 'tugu' => {
-    if (side > 0) {
-      if (s < 70) return 'hutan';
-      if (s < 338) return 'kampung';
-      if (s < 408) return 'keraton';
-      if (s < 434) return 'kampung';
-      if (s < 494) return 'keraton';
-      if (s < 545) return 'kampung';
-      if (s < 660) return 'muara';
-      if (s < 850) return 'kampung';
-      if (s < 1130) return s % 170 < 95 ? 'kampung' : 'hutan';
-      return s < 1235 ? 'tugu' : 'hutan';
+  /** Strip of surface that follows the river between two lines, each given by its distance from the edge and its height. */
+  const strip = (from: number, to: number, side: Side, a: [number, number], b: [number, number], paint: string | ((i: number) => string), step = 3, spotAt = (s: number, out: number) => at(s, side * beyond(s, side, out))) => {
+    const n = Math.max(1, Math.round((to - from) / step));
+    for (let i = 0; i < n; i++) {
+      const s0 = from + ((to - from) * i) / n;
+      const s1 = from + ((to - from) * (i + 1)) / n;
+      const p = [spotAt(s0, a[0]), spotAt(s1, a[0]), spotAt(s1, b[0]), spotAt(s0, b[0])];
+      const y = [a[1], a[1], b[1], b[1]];
+      const pts = p.map((q, k) => [q.x, y[k], q.z] as [number, number, number]);
+      // Faces up when it lies flat, and towards the water when it stands.
+      const u = new THREE.Vector3(...pts[1]).sub(new THREE.Vector3(...pts[0]));
+      const v = new THREE.Vector3(...pts[3]).sub(new THREE.Vector3(...pts[0]));
+      const n3 = u.cross(v);
+      const c = at(s0, 0);
+      const out = Math.abs(n3.y) > 0.3 * n3.length() ? n3.y : n3.x * (c.x - pts[0][0]) + n3.z * (c.z - pts[0][2]);
+      land.at(s0).add(shape(pts, out > 0 ? [[0, 1, 2], [0, 2, 3]] : [[0, 2, 1], [0, 3, 2]]), typeof paint === 'string' ? paint : paint(i), { vary: 0.04 });
     }
-    if (s < 60) return 'hutan';
-    if (s < 400) return 'kampung';
-    if (s < 610) return 'taman';
-    if (s < 775) return 'kota';
-    if (s < 985) return 'dermaga';
-    return s % 150 < 70 ? 'kampung' : 'hutan';
   };
+
+  /** Gertak: the wooden walk on piles that runs along every riverside kampung. */
+  const gertak = (from: number, to: number, side: Side, rail = false) => {
+    strip(from, to, side, [0, DECK], [WALK, DECK], (i) => ['#a5764a', '#97693f', '#b08050'][i % 3], 1.5);
+    strip(from, to, side, [0, DECK - 0.24], [0, DECK], C.kayu, 3);
+    strip(from, to, side, [0.02, 0.3], [0.02, 0.52], '#6b4732', 3);
+    for (let s = from + 0.3; s < to; s += 2.5) {
+      const b = land.at(s);
+      b.on(spot(s, side, 0), () => {
+        b.box(0.2, 3.6, 0.2, C.kayuTua, { at: [0, -0.35, -0.12] });
+        b.box(0.18, 3.4, 0.18, C.kayuTua, { at: [0, -0.35, -WALK + 0.15] });
+        if (!rail) return;
+        b.box(0.09, 0.95, 0.09, C.kuning, { at: [0, DECK + 0.48, -0.1] });
+        b.box(2.6, 0.08, 0.07, C.hijau, { at: [1.25 * side, DECK + 0.92, -0.1] });
+      });
+    }
+  };
+
+  // Boardwalks wherever houses stand at the water.
+  for (const side of [-1, 1] as const) {
+    let from: number | null = null;
+    for (let s = -BEFORE + 6; s < LENGTH + AFTER - 20; s += 2) {
+      const walk = front(s, side) === 'gertak';
+      if (walk && from === null) from = s;
+      if (!walk && from !== null) {
+        gertak(from, s - 2, side);
+        from = null;
+      }
+    }
+  }
 
   for (const side of [-1, 1] as const) {
     // First row: houses on stilts, nipah, palms.
     for (let s = -BEFORE + 14; s < LENGTH + AFTER - 40; ) {
       const z = zone(s, side);
-      if (z === 'kampung') {
-        put(`rumah${Math.floor(rnd() * 8)}`, s, side, 0.6 + rnd() * 2.4, 0, (rnd() - 0.5) * 0.22, 0.95 + rnd() * 0.2);
-        if (rnd() < 0.7) put(`rumah${Math.floor(rnd() * 8)}`, s + 3, side, 12 + rnd() * 4, 0.6, (rnd() - 0.5) * 0.7);
-        if (rnd() < 0.4) put(rnd() < 0.5 ? 'pisang' : 'semak', s + 5.2, side, 5 + rnd() * 3, 0.8, rnd() * 6);
+      if (z === 'kampung' || z === 'kota') {
+        // Whole houses only: none across the end of the boardwalk or under the bridge.
+        if (front(s - 4, side) === 'gertak' && front(s + 4, side) === 'gertak' && Math.abs(s - 150) > 11 && !nearCannons(s, side)) {
+          put(`rumah${Math.floor(rnd() * 8)}`, s, side, WALK + 5.4 + rnd() * 0.5, 0, (rnd() - 0.5) * 0.06, 0.96 + rnd() * 0.08);
+          if (z === 'kampung' && rnd() < 0.7) put(`rumah${Math.floor(rnd() * 8)}`, s + 3, side, 19 + rnd() * 4, 0.6, (rnd() - 0.5) * 0.7);
+          if (rnd() < 0.4) put(rnd() < 0.5 ? 'pisang' : 'semak', s + 5.2, side, 13 + rnd() * 3, 0.8, rnd() * 6);
+          // Neighbours come out to watch.
+          if (rnd() < 0.42) crowd(s - 2.5, s + 2.5, side, 0.95, DECK, 1.25);
+        }
         s += 9.5 + rnd() * 3.4;
       } else if (z === 'hutan' || z === 'muara') {
-        put(`nipah${Math.floor(rnd() * 2)}`, s, side, -0.4 + rnd() * 1.6, 0, rnd() * 6, 0.85 + rnd() * 0.45);
-        if (rnd() < 0.5) put(`nipah${Math.floor(rnd() * 2)}`, s + 1.4, side, 3 + rnd() * 2, 0.5, rnd() * 6, 0.9 + rnd() * 0.4);
+        if (!nearCannons(s, side)) {
+          put(`nipah${Math.floor(rnd() * 2)}`, s, side, 2.4 + rnd() * 1.4, 0.2, rnd() * 6, 0.85 + rnd() * 0.4);
+          if (rnd() < 0.5) put(`nipah${Math.floor(rnd() * 2)}`, s + 1.4, side, 5.4 + rnd() * 2, 0.6, rnd() * 6, 0.9 + rnd() * 0.4);
+        }
         s += 3 + rnd() * 2.2;
       } else s += 10;
     }
     // Palms and trees behind, thicker where nobody lives.
     for (let s = -BEFORE + 10; s < LENGTH + AFTER - 30; s += 4.4 + rnd() * 4) {
       const z = zone(s, side);
-      if (z === 'taman' || z === 'tugu') continue;
+      if (z === 'taman' || z === 'tugu' || nearCannons(s, side, 8)) continue;
       const wild = z === 'hutan' || z === 'muara';
-      const out = z === 'keraton' ? 40 + rnd() * 8 : z === 'dermaga' ? 52 + rnd() * 8 : z === 'kota' ? 34 + rnd() * 8 : wild ? 5 + rnd() * 13 : 9 + rnd() * 15;
+      const out = z === 'keraton' ? 44 + rnd() * 8 : z === 'dermaga' ? 52 + rnd() * 8 : z === 'kota' || z === 'feri' ? 36 + rnd() * 8 : wild ? 7 + rnd() * 13 : 14 + rnd() * 15;
       if (rnd() < (wild ? 0.62 : 0.5)) put(`kelapa${Math.floor(rnd() * 3)}`, s, side, out, 1, rnd() * 6, 0.9 + rnd() * 0.35);
       else put(`pohon${Math.floor(rnd() * 3)}`, s, side, out + 3, 1, rnd() * 6, 0.85 + rnd() * 0.4);
-      if (wild && detail > 0) put('semak', s + 2, side, 3 + rnd() * 5, 0.8, rnd() * 6, 0.9 + rnd() * 0.6);
+      if (wild && detail > 0) put('semak', s + 2, side, 5 + rnd() * 5, 0.8, rnd() * 6, 0.9 + rnd() * 0.6);
     }
     // Two closing rows of woods.
     for (let s = -BEFORE; s < LENGTH + AFTER - 20; s += 15) {
       const z = zone(s, side);
-      const near = z === 'keraton' || z === 'dermaga' || z === 'tugu' ? 54 : z === 'kota' || z === 'taman' ? 48 : 30;
+      const near = z === 'keraton' || z === 'dermaga' || z === 'tugu' ? 56 : z === 'kota' || z === 'taman' || z === 'feri' ? 50 : 34;
       put(`rimbun${Math.floor(rnd() * 2)}`, s, side, near + rnd() * 5, 0.4, (rnd() - 0.5) * 0.5, 0.95 + rnd() * 0.35);
       if (detail > 0) put('jauh', s + 8, side, near + 17 + rnd() * 5, 1, (rnd() - 0.5) * 0.5, 1.35 + rnd() * 0.5);
     }
   }
 
-  // Landmarks. Each one is a single mesh.
-  const mesh = (geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, material: THREE.Material = solid) => {
+  // The canal: houses on the island look at it, and a high footbridge crosses it.
+  {
+    const mid = (s: number) => island(s)!;
+    const onIsland = (s: number, inward: number, y: number, turn = 0, size = 1) => {
+      const p = at(s, -(mid(s).outer - inward));
+      return matrix(p.x, y, p.z, Math.atan2(-Math.cos(p.h), -Math.sin(p.h)) + turn, size);
+    };
+    const [from, to] = [1027, 1084];
+    const walk = (s: number, out: number) => at(s, -(mid(s).outer - out));
+    // Seen from the canal this shore lies on the other side.
+    strip(from, to, -1, [0, DECK], [WALK, DECK], (i) => ['#a5764a', '#97693f', '#b08050'][i % 3], 1.5, walk);
+    for (let s = from; s < to; s += 3) {
+      const b = land.at(s);
+      b.on(onIsland(s, 0, 0), () => {
+        b.box(0.2, 3.6, 0.2, C.kayuTua, { at: [0, -0.35, -0.12] });
+        b.box(3.3, 0.24, 0.1, C.kayu, { at: [0, DECK - 0.12, -0.06] });
+        b.box(3.3, 0.2, 0.08, '#6b4732', { at: [0, 0.42, -0.06] });
+      });
+    }
+    for (let s = 1033; s < 1081; s += 11.4) scatter.put(`rumah${Math.floor(rnd() * 8)}`, s, onIsland(s, WALK + 5.5, 0, 0, 0.94));
+    for (let s = 1006; s < 1111; s += 3.4) {
+      const i = mid(s);
+      if (i.outer - i.inner < 4.5) continue;
+      const p = at(s, -(i.inner + 2.5));
+      scatter.put(`nipah${Math.floor(rnd() * 2)}`, s, matrix(p.x, 0.2, p.z, rnd() * 6, 0.62 + rnd() * 0.2));
+      if (i.outer - i.inner > 12 && rnd() < 0.5) scatter.put(`kelapa${Math.floor(rnd() * 3)}`, s, matrix(...(({ x, z }) => [x, 0.7, z] as const)(at(s, -(i.inner + 4))), rnd() * 6, 0.9));
+    }
+    const s = 1046;
+    const a = at(s, -(mid(s).outer - 0.9));
+    const z = at(s, -(slice(s).left + 0.9));
+    const b = land.at(s);
+    const parts = 9;
+    const arch = (t: number) => DECK + 0.1 + 2.5 * Math.sin(Math.PI * t);
+    for (let i = 0; i < parts; i++) {
+      const p = (t: number): [number, number, number] => [lerp(a.x, z.x, t), arch(t), lerp(a.z, z.z, t)];
+      const [p0, p1] = [p(i / parts), p((i + 1) / parts)];
+      b.bar(p0, p1, 1.5, i % 2 ? '#a5764a' : '#97693f', { depth: 0.12 });
+      for (const o of [-0.7, 0.7]) {
+        const shift = ([x, y, w]: [number, number, number], up: number): [number, number, number] => [x + Math.sin(a.h) * o, y + up, w - Math.cos(a.h) * o];
+        b.bar(shift(p0, 0.95), shift(p1, 0.95), 0.08, C.hijau);
+        b.bar(shift(p0, 0), shift(p0, 0.95), 0.08, C.kuning);
+      }
+    }
+    // Arrow board at the entrance.
+    const post = at(PARIT.from + 1, -(slice(PARIT.from).left - PARIT.wide - 0.4));
+    const board = matrix(post.x, 0, post.z, Math.atan2(-Math.sin(post.h - 0.25), Math.cos(post.h - 0.25)));
+    b.on(board, () => {
+      for (const x of [-2.6, 2.6]) b.box(0.2, 5.6, 0.2, C.kayuTua, { at: [x, 2.1, 0] });
+      b.box(7.3, 1.24, 0.1, C.kayuTua, { at: [0, 4.2, 0.05] });
+    });
+    signs.add('parit', board, 7.1, [0, 4.2, 0.13]);
+    for (const x of [-2, 2]) light(board, x, 5, 0.5);
+  }
+
+  // Landmarks.
+  const mesh = (geometry: THREE.BufferGeometry, place: THREE.Matrix4, name: string, material: THREE.Material = solid) => {
     const m = new THREE.Mesh(geometry, material);
-    m.applyMatrix4(matrix);
+    m.name = name;
+    m.applyMatrix4(place);
     m.castShadow = true;
     m.receiveShadow = true;
     group.add(m);
     return m;
   };
-  const local = (make: (b: Builder) => void, seed = 3) => {
-    const b = new Builder(seed);
-    make(b);
-    return b.build();
-  };
-  const light = (matrix: THREE.Matrix4, x: number, y: number, z: number) => lamps.push(new THREE.Vector3(x, y, z).applyMatrix4(matrix));
+
+  // Kampung Caping, home of the sun hats.
+  {
+    const hats = ['#f8ebc4', C.kuning, C.merah, '#2f9c94', '#e07a1f', '#8a4f9e'];
+    const hat = (b: Builder, x: number, y: number, z: number, r: number, paint: string) => {
+      b.tube(0.03, r, r * 0.55, paint, { at: [x, y, z], sides: 12, sway: 0.12 });
+      b.tube(r * 0.55, r * 0.62, r * 0.07, C.gading, { at: [x, y - r * 0.02, z], sides: 12, sway: 0.12 });
+    };
+    for (let s = 58, i = 0; s < 116; s += 8, i++) {
+      const b = cloth.at(s);
+      b.on(spot(s, -1, 0.25), () => {
+        b.tube(0.07, 0.09, 4.3, C.kuning, { at: [0, DECK + 2.1, 0], sides: 6 });
+        for (let k = 0; k < 7; k++) {
+          const t = (k + 0.5) / 7;
+          hat(b, -8 * t, DECK + 4 - Math.sin(Math.PI * t) * 0.8, 0, 0.42, hats[(i * 3 + k) % hats.length]);
+        }
+      });
+    }
+    const m = spot(84, -1, 1.1, DECK);
+    const b = cloth.at(84);
+    b.on(m, () => {
+      for (const x of [-3.6, 3.6]) b.box(0.26, 5.4, 0.26, C.hijau, { at: [x, 2.7, 0] });
+      b.box(7.6, 0.3, 0.3, C.kuning, { at: [0, 5.3, 0] });
+      hat(b, 0, 6.5, 0, 2.3, '#f8ebc4');
+    });
+    signs.add('caping', m, 6.6, [0, 4.5, 0.18]);
+  }
 
   const crossing = (s: number) => {
     const c = at(s, 0);
-    return new THREE.Matrix4().compose(new THREE.Vector3(c.x, 0, c.z), new THREE.Quaternion().setFromAxisAngle(UP, -c.h), new THREE.Vector3(1, 1, 1));
+    return matrix(c.x, 0, c.z, -c.h);
   };
   const span = crossing(150);
-  mesh(built.bridge(), span);
+  mesh(built.bridge(), span, 'jembatan');
   for (const x of [-50, -25, 0, 25, 50]) for (const z of [-3.7, 3.7]) light(span, x, 14.9, z);
+  signs.add('jembatan', span, 9.4, [0, 10.1, 4.5]);
 
-  /** Straight quay in front of a place, with a paved square behind it. */
-  const quay = (s: number, side: Side, length: number, depth: number, paint: string, rail: string | null) => {
-    const m = spot(s, side, 0);
-    mesh(
-      local((b) => {
-        b.box(length, 4, depth, paint, { at: [0, -0.6, 1.5 - depth / 2] });
-        b.box(length + 0.3, 0.3, 0.7, C.putih, { at: [0, 1.45, 1.4] });
-        for (let x = -length / 2; x <= length / 2; x += 3.2) b.box(0.4, 3.4, 0.4, C.kayuTua, { at: [x, -0.6, 1.8] });
+  /** Quay that follows the bank, with a paved square behind it. */
+  const quay = (from: number, to: number, side: Side, depth: number, paint: string, rail: string | null) => {
+    const top = 1.4;
+    strip(from, to, side, [0, -1.6], [0, top + 0.2], paint);
+    strip(from, to, side, [0, top + 0.2], [0.6, top + 0.2], C.putih);
+    strip(from, to, side, [0.6, top], [6, top], paint);
+    strip(from, to, side, [6, top], [depth, top], paint, 6);
+    for (const [s, way] of [[from, -1], [to, 1]] as const) {
+      // Closed ends.
+      const p = [at(s, side * beyond(s, side, 0)), at(s, side * beyond(s, side, depth))];
+      const pts: [number, number, number][] = [[p[0].x, -1.6, p[0].z], [p[1].x, -1.6, p[1].z], [p[1].x, top, p[1].z], [p[0].x, top + 0.2, p[0].z]];
+      land.at(s).add(shape(pts, way * side > 0 ? [[0, 1, 2], [0, 2, 3]] : [[0, 2, 1], [0, 3, 2]]), paint, { vary: 0 });
+    }
+    const n = Math.round((to - from) / 3.2);
+    for (let i = 0; i <= n; i++) {
+      const s = from + ((to - from) * i) / n;
+      const m = spot(s, side, 0);
+      const b = land.at(s);
+      b.on(m, () => {
+        b.box(0.34, 3.3, 0.34, C.kayuTua, { at: [0, -0.35, -0.08] });
         if (!rail) return;
-        for (let x = -length / 2; x <= length / 2; x += 2.1) {
-          b.box(0.22, 1.1, 0.22, C.kuning, { at: [x, 2.1, 1.2] });
-          b.box(1.9, 0.62, 0.07, rail, { at: [x + 1.05, 2, 1.2] });
-        }
-        for (let x = -length / 2 + 3; x < length / 2; x += 11) built.lamp(b, [x, 1.5, 0.2]);
-      }, s),
-      m,
-    );
-    if (rail) for (let x = -length / 2 + 3; x < length / 2; x += 11) light(m, x, 5.85, 0.2);
-    return m;
+        b.box(0.2, 1.1, 0.2, C.kuning, { at: [0, top + 0.72, -0.3] });
+      });
+      if (!rail || i === n) continue;
+      const q = [spot(s, side, 0.3), spot(s + (to - from) / n, side, 0.3)].map((w) => new THREE.Vector3().setFromMatrixPosition(w));
+      for (const y of [top + 0.55, top + 1.05]) b.bar([q[0].x, y, q[0].z], [q[1].x, y, q[1].z], 0.09, rail);
+      // The gill weave runs along the whole waterfront.
+      const w = [spot(s, side, -0.03), spot(s + (to - from) / n, side, -0.03)].map((x) => new THREE.Vector3().setFromMatrixPosition(x).setY(0.42));
+      if (side > 0) w.reverse();
+      signs.band(w[0], w[1], 0.92, i * 3, i * 3 + 3);
+      if (i % 4 === 2) {
+        b.on(m, () => built.lamp(b, [0, top, -1.2]));
+        light(m, 0, top + 4.35, -1.2);
+      }
+    }
   };
 
-  quay(372, 1, 50, 46, '#b9ad8d', C.gading);
-  mesh(built.palace(), spot(372, 1, 18, 1.4));
-  crowd(350, 394, 1, 0.6, 1.4, 1.5);
-  quay(462, 1, 52, 50, '#b9ad8d', '#e2a35c');
-  mesh(built.mosque(), spot(462, 1, 24, 1.4));
-  crowd(440, 486, 1, 0.6, 1.4, 1.7);
+  quay(340, 404, 1, 48, '#b9ad8d', C.gading);
+  mesh(built.palace(), spot(372, 1, 19, 1.4), 'keraton');
+  signs.add('keraton', spot(372, 1, 5.4, 1.4), 7.4, [0, 5.15, -1.62]);
+  crowd(346, 398, 1, 1.4, 1.4, 1.5);
+  quay(434, 494, 1, 50, '#b9ad8d', '#e2a35c');
+  mesh(built.mosque(), spot(463, 1, 25, 1.4), 'masjid');
+  crowd(440, 488, 1, 1.4, 1.4, 1.7);
 
   // Alun-alun Kapuas: lawn, trees, stalls and a tour boat.
-  quay(505, -1, 190, 40, '#c4b797', C.hijau);
-  for (let s = 416; s < 596; s += 9 + rnd() * 5) {
-    put(rnd() < 0.4 ? 'kelapa1' : `pohon${Math.floor(rnd() * 3)}`, s, -1, 9 + rnd() * 12, 1.4, rnd() * 6, 0.8 + rnd() * 0.3);
-    if (rnd() < 0.5) put('semak', s + 3, -1, 6 + rnd() * 3, 1.4, rnd() * 6, 0.7);
+  quay(406, 610, -1, 42, '#c4b797', C.hijau);
+  for (let s = 416; s < 602; s += 9 + rnd() * 5) {
+    put(rnd() < 0.4 ? 'kelapa1' : `pohon${Math.floor(rnd() * 3)}`, s, -1, 13 + rnd() * 9, 1.4, rnd() * 6, 0.8 + rnd() * 0.3);
+    if (rnd() < 0.5) put('semak', s + 3, -1, 9 + rnd() * 2, 1.4, rnd() * 6, 0.7);
   }
-  for (let s = 412; s < 600; s += 27) put(`ruko${Math.floor(rnd() * 3)}`, s, -1, 34, 1.3);
-  mesh(
-    local((b) => {
-      for (let x = -80; x < 80; x += 8.5) built.stall(b, [x, 1.4, -5 - (x % 3)], [C.merah, C.kuning, C.hijau, C.biru, '#e0862f'][Math.abs(Math.round(x)) % 5]);
-      for (let x = -84; x < 84; x += 14) built.flag(b, [x, 1.4, -1.4], [C.kuning, C.hijau, C.merah][Math.abs(Math.round(x / 14)) % 3], 5.6);
-    }),
-    spot(505, -1, 0),
-    leafy,
-  );
-  crowd(418, 594, -1, 0.7, 1.4, 1.15);
-  mesh(built.tourBoat(), spot(548, -1, -3.6));
-  light(spot(548, -1, -3.6), 0, 5.6, 1.8);
+  for (let s = 414; s < 600; s += 38) street(s, -1, 36, 1.3);
+  const cart = [C.merah, C.kuning, C.hijau, C.biru, '#e0862f'];
+  for (let s = 420, i = 0; s < 600; s += 12.5, i++) {
+    const m = spot(s, -1, 6.6 + (i % 3) * 0.5, 1.4);
+    const b = cloth.at(s);
+    b.on(m, () => {
+      built.stall(b, [0, 0, 0], cart[i % 5]);
+      b.box(3.1, 0.6, 0.08, C.kayuTua, { at: [0, 1.98, 0.42] });
+      for (const x of [-1.4, 1.4]) b.box(0.07, 2.2, 0.07, C.kayuTua, { at: [x, 1.1, 0.4] });
+    });
+    signs.add(nextShop(), m, 3, [0, 1.98, 0.48]);
+    light(m, 0.5, 2.4, -0.3);
+  }
+  for (let s = 412, i = 0; s < 608; s += 14, i++) {
+    const b = cloth.at(s);
+    b.on(spot(s, -1, 0.9, 1.4), () => built.flag(b, [0, 0, 0], [C.kuning, C.hijau, C.merah][i % 3], 5.6));
+  }
+  crowd(412, 606, -1, 1.6, 1.4, 1.25);
+  {
+    const m = spot(505, -1, 11.4, 1.4);
+    const b = land.at(505);
+    b.on(m, () => {
+      for (const x of [-5.6, 5.6]) b.box(0.7, 6.4, 0.7, C.kuning, { at: [x, 3.2, 0] });
+      b.box(12.6, 2, 0.5, C.hijauTua, { at: [0, 6, 0] });
+      b.roof(14, 1.5, 2.4, C.sirap, { at: [0, 7, 0], hip: 0.12 });
+    });
+    signs.add('alun', m, 11, [0, 6, 0.28]);
+  }
 
   // Ferry landings and the town around them.
-  for (let s = 622; s < 775; s += 27) put(`ruko${Math.floor(rnd() * 3)}`, s, -1, 17 + rnd() * 2, 1.2);
+  for (let s = 626; s < 775; s += 27) if (Math.abs(s - 700) > 16) street(s, -1, 21 + rnd() * 2, 1.2);
   for (const side of [-1, 1] as const) {
-    const m = quay(700, side, 26, 22, '#aaa08a', null);
-    mesh(
-      local((b) => {
-        b.box(8, 0.3, 9, '#8c877b', { at: [0, 1.15, 3.6], turn: [0.16, 0, 0] });
-        for (const x of [-9, 9]) for (const z of [-6, -1]) b.box(0.35, 4, 0.35, C.putih, { at: [x, 3.4, z] });
-        b.roof(22, 2, 8, '#d9762c', { at: [0, 5.3, -3.6], hip: 0.12 });
-        for (const x of [-6.4, 6.4]) b.tube(0.3, 0.3, 5, C.kayuTua, { at: [x, 1.4, 4.6], sides: 8 });
-      }, 5),
-      m,
-    );
-    light(m, 0, 5, 0.2);
-    crowd(690, 711, side, 0.8, 1.4, 2);
+    quay(688, 712, side, 24, '#aaa08a', null);
+    const m = spot(700, side, 0);
+    const b = land.at(700);
+    b.on(m, () => {
+      for (const x of [-9, 9]) for (const z of [-3, -9]) b.box(0.35, 4, 0.35, C.putih, { at: [x, 3.4, z] });
+      b.roof(22, 2, 8, '#d9762c', { at: [0, 5.3, -6], hip: 0.12 });
+      b.box(9.4, 1.5, 0.16, C.kayuTua, { at: [0, 5.5, -1.95] });
+      for (const x of [-7, 7]) b.tube(0.28, 0.28, 3.6, C.kuning, { at: [x, 1.4, -0.5], sides: 8 });
+    });
+    signs.add(side < 0 ? 'bardan' : 'siantan', m, 9, [0, 5.5, -1.85]);
+    light(m, 0, 5, -2);
+    crowd(690, 711, side, 1.4, 1.4, 1.8);
   }
-  for (let s = 618; s < 690; s += 11) put(`rumah${Math.floor(rnd() * 8)}`, s, -1, 1.4, 0, (rnd() - 0.5) * 0.2);
-  for (let s = 716; s < 778; s += 11) put(`rumah${Math.floor(rnd() * 8)}`, s, -1, 1.4, 0, (rnd() - 0.5) * 0.2);
 
   // Dwikora harbour.
-  const port = quay(882, -1, 196, 52, '#a69c86', null);
-  mesh(
-    local((b) => {
-      built.crane(b, [-46, 1.4, -5], C.kuning);
-      built.crane(b, [22, 1.4, -5], '#d9572f');
-      const paint = [C.merah, '#2c6b8f', '#e0862f', '#2f8a5f', '#d8d2bd', '#8a3f5a', C.kuning];
-      const r = random(77);
-      for (let x = -88; x < 92; x += 6.6) for (const z of [-15, -18, -21]) {
-        const n = Math.floor(r() * 4);
-        for (let i = 0; i < n; i++) built.crate(b, [x, 2.7 + i * 2.5, z], paint[Math.floor(r() * paint.length)]);
-      }
-      for (let x = -92; x < 96; x += 8) b.tube(0.28, 0.34, 0.8, '#3a3a3a', { at: [x, 1.8, 0.7], sides: 8 });
-      for (let x = -80; x < 90; x += 34) {
-        b.tube(0.12, 0.2, 13, C.beton, { at: [x, 7.9, -8], sides: 6 });
-        b.box(2.2, 0.35, 0.5, '#fff0c9', { at: [x, 14.4, -7.8], glow: 1 });
-      }
-    }),
-    port,
-  );
-  for (let x = -80; x < 90; x += 34) light(port, x, 14.4, -7.6);
-  for (const [i, s] of [805, 838, 872, 906, 940, 965].entries()) put(`gudang${i % 3}`, s, -1, 34, 1.3);
-  const ship = mesh(built.cargoShip(), spot(856, -1, -4.6));
-  ship.position.y = -0.5;
+  quay(780, 982, -1, 54, '#a69c86', null);
+  {
+    const paint = [C.merah, '#2c6b8f', '#e0862f', '#2f8a5f', '#d8d2bd', '#8a3f5a', C.kuning];
+    const r = random(77);
+    for (const [s, color] of [[836, C.kuning], [884, '#d9572f']] as const) {
+      const b = land.at(s);
+      b.on(spot(s, -1, 5.4, 1.4), () => built.crane(b, [0, 0, 0], color));
+    }
+    for (let s = 786; s < 978; s += 6.8) for (const out of [16, 19, 22]) {
+      const n = Math.floor(r() * 4);
+      const b = land.at(s);
+      b.on(spot(s, -1, out, 1.4), () => {
+        for (let i = 0; i < n; i++) built.crate(b, [0, 1.3 + i * 2.5, 0], paint[Math.floor(r() * paint.length)]);
+      });
+    }
+    for (let s = 784; s < 982; s += 8) {
+      const b = land.at(s);
+      b.on(spot(s, -1, 1.1, 1.4), () => b.tube(0.28, 0.34, 0.8, '#3a3a3a', { at: [0, 0.4, 0], sides: 8 }));
+      // Old tyres as fenders.
+      b.on(spot(s + 4, -1, 0.02), () => b.add(new THREE.TorusGeometry(0.42, 0.15, 6, 12), '#26241f', { at: [0, 0.75, 0], round: true }));
+    }
+    for (let s = 800; s < 980; s += 34) {
+      const m = spot(s, -1, 9, 1.4);
+      const b = land.at(s);
+      b.on(m, () => {
+        b.tube(0.12, 0.2, 13, C.beton, { at: [0, 6.5, 0], sides: 6 });
+        b.box(2.2, 0.35, 0.5, '#fff0c9', { at: [0, 13, 0.2], glow: 1 });
+      });
+      light(m, 0, 13, 0.4);
+    }
+    for (const [i, s] of [805, 838, 872, 906, 940, 965].entries()) put(`gudang${i % 3}`, s, -1, 36, 1.3);
+    signs.add('dwikora', spot(906, -1, 36, 1.3), 15, [0, 5.1, 6.2]);
+  }
 
   // Equator park and the finish.
-  quay(1190, 1, 92, 46, '#c9bd9c', C.hijau);
-  mesh(built.monument(), spot(1190, 1, 21, 1.4, 0, 1.12));
-  for (let s = 1148; s < 1236; s += 8) {
-    if (Math.abs(s - 1190) < 17) continue;
-    put(`pohon${Math.floor(rnd() * 3)}`, s, 1, 16 + rnd() * 16, 1.4, rnd() * 6, 0.8 + rnd() * 0.3);
-    put('kelapa0', s + 3, 1, 8 + rnd() * 4, 1.4, rnd() * 6, 0.9);
-  }
-  crowd(1146, 1238, 1, 0.7, 1.4, 0.95);
-  crowd(1150, 1236, 1, 2.6, 1.4, 1.6);
-
-  const cannons = { start: [] as THREE.Vector3[], finish: [] as THREE.Vector3[] };
-  const battery = (from: number, side: Side, count: number, list: THREE.Vector3[]) => {
-    const long = count * 2.1 + 5;
-    const m = spot(from, side, -2.2);
-    mesh(
-      local((b) => {
-        built.jetty(b, long, 7, 1.1);
-        for (let i = 0; i < count; i++) b.within([(i - (count - 1) / 2) * 2.1, 1.15, 0], 0, () => built.cannon(b, [C.hijau, C.merah, C.biru, '#d9762c'][i % 4]));
-      }),
-      m,
-    );
-    for (let i = 0; i < count; i++) list.push(new THREE.Vector3((i - (count - 1) / 2) * 2.1, 1.15 + built.CANNON_MOUTH[1], built.CANNON_MOUTH[2]).applyMatrix4(m));
-    const flags = local((b) => {
-      for (const x of [-long / 2, long / 2]) built.flag(b, [x, 1.1, 2.6], C.kuning, 5);
+  quay(1140, 1236, 1, 48, '#c9bd9c', C.hijau);
+  mesh(built.monument(), spot(1190, 1, 23, 1.4, 0, 1.12), 'tugu');
+  {
+    const m = spot(1190, 1, 6.4, 1.4);
+    const b = land.at(1190);
+    b.on(m, () => {
+      b.box(10.4, 0.5, 1, C.beton, { at: [0, 0.25, 0] });
+      b.box(10, 1.9, 0.4, C.hijauTua, { at: [0, 1.4, 0] });
     });
-    mesh(flags, m, leafy);
-    crowd(from - long / 2 + 1, from + long / 2, side, -1 - 3, 1.2, 1.3);
+    signs.add('tugu', m, 9.6, [0, 1.4, 0.22]);
+  }
+  for (let s = 1148; s < 1236; s += 8) {
+    if (Math.abs(s - 1190) < 19) continue;
+    put(`pohon${Math.floor(rnd() * 3)}`, s, 1, 18 + rnd() * 16, 1.4, rnd() * 6, 0.8 + rnd() * 0.3);
+    put('kelapa0', s + 3, 1, 9 + rnd() * 4, 1.4, rnd() * 6, 0.9);
+  }
+  // They leave the name of the monument in view.
+  for (const [from, to] of [[1144, 1183], [1197, 1234]]) {
+    crowd(from, to, 1, 1.3, 1.4, 1);
+    crowd(from + 3, to, 1, 2.8, 1.4, 1.6);
+  }
+
+  const cannons = { start: [] as THREE.Vector3[], finish: [] as THREE.Vector3[], way: [] as Battery[] };
+  const PAINTS = [C.hijau, C.merah, C.biru, '#d9762c', C.kuning, '#8a4f9e'];
+  const battery = (from: number, side: Side, count: number): THREE.Vector3[] => {
+    const long = count * 2.1 + 5;
+    const mouths: THREE.Vector3[] = [];
+    for (let i = 0; i < count; i++) {
+      const s = from + (i - (count - 1) / 2) * 2.1;
+      const m = spot(s, side, 3.7);
+      const b = land.at(from);
+      b.on(m, () => b.within([0, DECK, 0], 0, () => built.cannon(b, PAINTS[i % 6])));
+      mouths.push(new THREE.Vector3(0, DECK + built.CANNON_MOUTH[1], built.CANNON_MOUTH[2]).applyMatrix4(m));
+    }
+    const [a, z] = [from - long / 2, from + long / 2];
+    strip(a, z, side, [0, DECK], [8.6, DECK], (i) => ['#a5764a', '#97693f'][i % 2], 1.6);
+    strip(a, z, side, [0, DECK - 0.26], [0, DECK], C.kayu);
+    for (let s = a + 0.2; s < z; s += 2.4) {
+      const b = land.at(s);
+      b.on(spot(s, side, 0), () => {
+        for (const o of [-0.12, -4, -8.2]) b.box(0.2, 3.6, 0.2, C.kayuTua, { at: [0, -0.35, o] });
+      });
+    }
+    const b = cloth.at(from);
+    for (const s of [a + 0.5, z - 0.5]) b.on(spot(s, side, 1, DECK), () => built.flag(b, [0, 0, 0], C.kuning, 5));
+    crowd(a + 1, z, side, 7.6, DECK, 1.2);
+    return mouths;
   };
-  battery(30, -1, 6, cannons.start);
-  battery(1262, -1, 6, cannons.finish);
-  battery(1268, 1, 6, cannons.finish);
-  crowd(-14, 14, 1, 0.8, 0.7, 1.1);
-  crowd(1180, 1236, -1, 0.6, 0.7, 1.3);
+  BATTERIES.forEach(([s, side], i) => {
+    const mouths = battery(s, side, i < 3 ? 6 : 5);
+    const h = slice(s).h;
+    if (!i) cannons.start.push(...mouths);
+    else if (i < 3) cannons.finish.push(...mouths);
+    else cannons.way.push({ s, mouths, toward: new THREE.Vector3(-side * Math.cos(h), 0, -side * Math.sin(h)) });
+  });
+  crowd(1180, 1236, -1, 2.2, 0.75, 1.5);
 
   gate(group, 0, solid, leafy, false);
   gate(group, LENGTH, solid, leafy, true);
 
-  // Moored sampans and small lights in front of the houses.
-  const moored = local((b) => {
-    b.add(built.hullShape(5.4, 1.1, 0.42), C.hijau, { at: [0, 0.1, 0] });
-    b.box(4, 0.08, 0.8, C.kayu, { at: [-0.1, 0.3, 0] });
-    b.box(0.3, 0.07, 1, C.kuning, { at: [0.6, 0.44, 0] });
-    b.tube(0.05, 0.06, 3.4, C.kayuTua, { at: [-2.6, 0.7, 0.7], sides: 5 });
-  });
-  scatter.kind('tambat', moored, solid);
-  for (const side of [-1, 1] as const) for (let s = 80; s < 1140; s += 13 + rnd() * 16) {
-    const z = zone(s, side);
-    if (z !== 'kampung' || Math.abs(s - 150) < 14) continue;
-    put('tambat', s, side, -4.2 - rnd() * 0.8, 0, (rnd() - 0.5) * 0.3);
-    const p = new THREE.Vector3(0, 3.4 + rnd(), 2).applyMatrix4(spot(s, side, 1));
-    lamps.push(p);
+  // Everything that is moored for good. Its place comes from the solid shapes of the race.
+  for (const o of makeObstacles()) {
+    if (!o.aside) continue;
+    const p = locateObstacle(o, 0);
+    const m = matrix(p.x, 0, p.z, -p.h);
+    if (o.kind === 'tambat') {
+      scatter.put(`sampan${Math.floor(o.seed * 4)}`, o.s, m);
+      const b = land.at(o.s);
+      b.on(m, () => b.tube(0.05, 0.06, 3.2, C.kayuTua, { at: [0, 0.7, -2.3], sides: 5 }));
+      lamps.push(new THREE.Vector3(0, 3.7, 0).applyMatrix4(spot(o.s, Math.sign(o.d) as Side, 2.2)));
+      continue;
+    }
+    mesh(floating(o), m, o.kind);
+    if (o.kind === 'wisata') light(m, 0, 5.6, 0);
+  }
+
+  // Kites over the kampung, a sport that people here take seriously.
+  for (const [i, [s, side, out, y]] of ([[120, 1, 18, 26], [205, -1, 14, 31], [252, 1, 26, 34], [318, -1, 20, 28], [676, 1, 22, 30], [742, 1, 16, 36], [828, 1, 24, 28], [1060, -1, 6, 32]] as [number, Side, number, number][]).entries()) {
+    const b = cloth.at(s);
+    const paint = [C.merah, C.kuning, '#2f9c94', '#8a4f9e', '#e07a1f'];
+    b.on(spot(s, side, out, y, 0.5 - i * 0.3), () => {
+      const g = shape([[0, 1.5, 0], [-1.05, 0.2, 0.12], [0, -1.5, 0], [1.05, 0.2, 0.12], [0, 0.2, -0.06]], [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]);
+      b.add(g, paint[i % 5], { sway: 2.6, vary: 0 });
+      b.add(shape([[-0.5, -0.4, 0.03], [0, -1.35, 0.03], [0.5, -0.4, 0.03]], [[0, 1, 2]]), C.putih, { sway: 2.6, vary: 0 });
+      for (let k = 0; k < 6; k++) b.box(0.14 + (k % 2) * 0.14, 0.42, 0.02, paint[(i + 1 + (k % 2)) % 5], { at: [Math.sin(k) * 0.15, -1.8 - k * 0.5, 0], sway: 2.6 + k * 0.3 });
+    });
   }
 
   scatter.addTo(group);
+  land.addTo(group, solid, 'tepian');
+  cloth.addTo(group, leafy, 'kain');
+  signs.addTo(group);
   // Nothing in here moves on its own.
   group.traverse((o) => {
     o.updateMatrix();
@@ -376,14 +665,15 @@ function gate(group: THREE.Group, s: number, solid: THREE.Material, leafy: THREE
   const c = at(s, 0);
   const m = new THREE.Matrix4().compose(new THREE.Vector3(c.x, 0, c.z), new THREE.Quaternion().setFromAxisAngle(UP, -c.h), new THREE.Vector3(1, 1, 1));
   const w = slice(s);
-  const l = -w.left + 2.4;
-  const r = w.right - 2.4;
+  // The poles stand on the banks.
+  const l = -w.left - 1.9;
+  const r = w.right + 1.9;
   const high = 11.5;
   const poles = new Builder(3);
   const cloth = new Builder(4);
   const colors = [C.kuning, C.hijau, C.merah, C.putih];
   for (const x of [l, r]) {
-    poles.box(3.4, 0.7, 3.4, C.kayu, { at: [x, 0.1, 0] });
+    poles.box(2.6, 1.6, 2.6, C.kayu, { at: [x, 0.3, 0] });
     poles.tube(0.2, 0.3, high + 1.4, C.gading, { at: [x, high / 2 + 0.4, 0], sides: 10 });
     for (let y = 1.4; y < high; y += 2.2) poles.tube(0.31, 0.31, 0.8, y % 4 > 2 ? C.hijau : C.kuning, { at: [x, y, 0], sides: 10 });
     poles.ball(0.42, C.kuning, { at: [x, high + 1.4, 0], glow: 0.6 });
@@ -423,6 +713,7 @@ function gate(group: THREE.Group, s: number, solid: THREE.Material, leafy: THREE
     const mesh = new THREE.Mesh(b.build(), material);
     mesh.applyMatrix4(m);
     mesh.castShadow = true;
+    mesh.name = 'gapura';
     group.add(mesh);
   }
 }

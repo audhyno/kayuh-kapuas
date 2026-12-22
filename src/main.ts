@@ -1,12 +1,13 @@
 import type { Side } from './sim/boat.ts';
 import { cleanName, decodeRun, encodeRun, type Run } from './sim/ghost.ts';
 import { LEVELS, Race, STEP, type Event } from './sim/race.ts';
-import { LENGTH, PLACES } from './sim/river.ts';
+import { LENGTH, PARIT, PLACES } from './sim/river.ts';
 import { Sound } from './sound.ts';
 import { POSTER_PICTURE, download, makePoster } from './share.ts';
 import { save, saved } from './store.ts';
 import { clock, gap } from './text.ts';
 import { $, Hud } from './ui.ts';
+import { LIVERIES, TEAMS } from './world/sampan.ts';
 import { Stage } from './world/stage.ts';
 
 type Screen = 'judul' | 'balap' | 'hasil';
@@ -28,6 +29,12 @@ let rest = 0;
 let resultAt = 0;
 let turned = false;
 let sang = false;
+let near = false;
+let canal = false;
+/** Things that are explained once per visit. */
+const taught = { gas: false, draft: false };
+let streak = 0;
+let lastPick = 0;
 
 /* ---------- Screens ---------- */
 
@@ -62,6 +69,7 @@ function title() {
   race = new Race(rival?.level ?? saved.level, Math.floor(Math.random() * 1000));
   stage.view = 'poster';
   stage.setRace(race, null);
+  liveries();
   const button = $<HTMLButtonElement>('tombol-mulai');
   const text = $('ajakan');
   $('tingkat').hidden = !!rival;
@@ -78,6 +86,34 @@ function title() {
 }
 const INTRO = $('ajakan').textContent!;
 
+const SHAPE = '<svg viewBox="0 0 60 30" aria-hidden="true"><path d="M3 4Q12 16 30 16T57 4Q53 27 38 27H22Q7 27 3 4Z" fill="HULL"/><path d="M3 4Q12 16 30 16T57 4Q55 14 50 18Q40 22 30 22T10 18Q5 14 3 4Z" fill="TRIM"/></svg>';
+
+/** Fills the picker with every coat of paint and the price of those that are still locked. */
+function liveries() {
+  if (!LIVERIES[saved.livery] || LIVERIES[saved.livery].price > saved.oranges) saved.livery = 0;
+  const box = $('corak');
+  box.querySelectorAll('label').forEach((l) => l.remove());
+  LIVERIES.forEach((l, i) => {
+    const locked = l.price > saved.oranges;
+    const label = document.createElement('label');
+    const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'corak', value: String(i), checked: i === saved.livery, disabled: locked });
+    input.setAttribute('aria-label', locked ? `${l.name}, terbuka dengan ${l.price} jeruk` : l.name);
+    const face = document.createElement('span');
+    face.innerHTML = SHAPE.replace('HULL', l.hull).replace('TRIM', l.trim);
+    if (locked) face.append(String(l.price));
+    label.title = l.name;
+    label.append(input, face);
+    box.append(label);
+  });
+  wear();
+}
+
+function wear() {
+  stage.paint(saved.livery);
+  const next = LIVERIES.find((l) => l.price > saved.oranges);
+  $('simpanan').textContent = `Corak ${LIVERIES[saved.livery].name}. ${next ? `Jerukmu ${saved.oranges}, corak ${next.name} terbuka di ${next.price}\u00a0jeruk.` : `Semua corak sudah terbuka, jerukmu ${saved.oranges}.`}`;
+}
+
 const strong = (text: string) => {
   const el = document.createElement('strong');
   el.textContent = text;
@@ -92,6 +128,9 @@ function start() {
   result = null;
   turned = false;
   sang = false;
+  near = false;
+  canal = false;
+  streak = 0;
   rest = 0;
   resultAt = 0;
   go('balap');
@@ -119,6 +158,11 @@ function finish() {
   if (rival) parts.push(run.time < rival.time ? `Kamu ${gap(rival.time - run.time)} detik lebih cepat dari ${rival.name}.` : `${rival.name} masih unggul ${gap(run.time - rival.time)} detik.`);
   if (best) parts.push(record ? `Rekor baru, ${gap(best - run.time)} detik lebih cepat.` : `Rekormu ${clock(best)}.`);
   parts.push(`${clean}% kayuhanmu pas.`);
+  const before = saved.oranges;
+  save({ oranges: before + race.oranges });
+  if (race.oranges) parts.push(`Dapat ${race.oranges} jeruk.`);
+  const opened = LIVERIES.filter((l) => l.price > before && l.price <= saved.oranges).map((l) => l.name);
+  if (opened.length) parts.push(`Corak ${opened.join(' dan ')} terbuka, pilih di halaman judul.`);
   $('hasil-kabar').textContent = parts.join(' ');
   $<HTMLInputElement>('nama').value = saved.name;
   $('tantang-kabar').textContent = '';
@@ -132,7 +176,7 @@ function handle(events: Event[]) {
   stage.handle(events);
   for (const e of events) {
     if (e.type === 'kayuh' && e.boat === 0) {
-      sound.stroke(e.side, e.timing, race.player.rhythm);
+      sound.stroke(e.side, e.timing, race.player.rhythm, race.player.gas > 0);
       hud.stroke(e.side, e.timing);
       if (race.player.strokes === 7) hud.hint('');
       if (!sang && race.player.rhythm > 0.98) {
@@ -150,7 +194,30 @@ function handle(events: Event[]) {
       sound.bump(1, true);
       hud.hint('Eceng gondok bikin sampan berat. Cari air yang bersih.', 2.6);
     } else if (e.type === 'tempat') hud.place(PLACES[e.index].name);
-    else if (e.type === 'posisi') hud.moved(e.to < e.from);
+    else if (e.type === 'jeruk') {
+      const now = performance.now();
+      streak = now - lastPick < 1500 ? streak + 1 : 0;
+      lastPick = now;
+      sound.pick(streak);
+      hud.picked();
+    } else if (e.type === 'buaya') {
+      sound.drink();
+      hud.cheer('Es lidah buaya!');
+    } else if (e.type === 'gas' && e.boat === 0) {
+      taught.gas = true;
+      sound.gas();
+      hud.cheer(SHOUTS[Math.floor(Math.random() * SHOUTS.length)]);
+      hud.hint('');
+    } else if (e.type === 'nyaris') {
+      sound.whoosh();
+      hud.cheer('Nyaris!');
+    } else if (e.type === 'parit') {
+      sound.drink();
+      hud.cheer('Lewat parit!');
+    } else if (e.type === 'posisi') {
+      hud.moved(e.to < e.from);
+      if (e.to < e.from && race.time > 6) hud.cheer(`Lewat ${TEAMS[e.boat].name}!`);
+    }
     else if (e.type === 'finish' && e.boat === 0) {
       sound.finish(e.rank === 1);
       race.letGo();
@@ -158,18 +225,36 @@ function handle(events: Event[]) {
       resultAt = performance.now() + 3400;
     }
   }
-  // Teach steering when it is first needed.
-  if (race.player.hold && race.player.held > 0.4) turned = true;
-  if (!turned && race.phase === 'jalan' && race.player.s > 185) {
+  const me = race.player;
+  if (race.phase !== 'jalan') return;
+  if (!near && LENGTH - me.s < 125) {
+    near = true;
+    hud.cheer('Sikit agik!');
+  }
+  // Teach things when they are first needed.
+  if (!taught.gas && me.energy >= 0.34 && me.s > 90) {
+    taught.gas = true;
+    hud.hint(touch ? 'Tenaga siap. Ketuk tombol tengah buat ngegas' : 'Tenaga siap. Tekan Spasi buat ngegas', 4.5);
+  } else if (!taught.draft && me.draft > 0.65 && me.s > 230) {
+    taught.draft = true;
+    hud.hint('Di belakang lawan, sampanmu lebih enteng', 3.2);
+  } else if (!canal && me.s > PARIT.from - 82) {
+    canal = true;
+    hud.hint('Parit di kiri: sempit, tapi banyak jeruk', 3.6);
+  }
+  if (me.hold && me.held > 0.4) turned = true;
+  if (!turned && me.s > 185) {
     turned = true;
     hud.hint(touch ? 'Tahan satu sisi buat belok ke arah itu' : 'Tahan ← atau → buat belok ke arah itu', 4);
   }
 }
 
+const SHOUTS = ['Kayoh teros!', 'Laju, laju!', 'Gas teros!'];
+
 /** How many people stand along the bank here, 0 to 1. */
 function people(s: number): number {
-  const near = (a: number, b: number) => Math.max(0, 1 - Math.max(a - s, s - b, 0) / 45);
-  return Math.max(near(-20, 45), near(350, 594) * 0.75, near(690, 711) * 0.5, near(1146, LENGTH + 40));
+  const close = (a: number, b: number) => Math.max(0, 1 - Math.max(a - s, s - b, 0) / 45);
+  return Math.max(close(-20, 116), close(350, 594) * 0.75, close(690, 711) * 0.5, close(1146, LENGTH + 40));
 }
 
 /* ---------- Loop ---------- */
@@ -221,6 +306,7 @@ function pause(on: boolean) {
 
 /* ---------- Controls ---------- */
 
+const BURST = new Set(['Space', 'ArrowUp', 'KeyW']);
 const KEYS: Record<string, Side> = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 };
 
 addEventListener('keydown', (e) => {
@@ -232,6 +318,9 @@ addEventListener('keydown', (e) => {
   if (side) {
     e.preventDefault();
     if (!e.repeat && !paused) race.press(side);
+  } else if (BURST.has(e.code)) {
+    e.preventDefault();
+    if (!e.repeat && !paused) race.gas();
   } else if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat && !paused) {
     e.preventDefault();
     pause(true);
@@ -253,6 +342,10 @@ canvas.addEventListener('pointerdown', (e) => {
   if ([...fingers.values()].includes(side)) race.release(side);
   fingers.set(e.pointerId, side);
   race.press(side);
+});
+$('gas').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (screen === 'balap' && !paused) race.gas();
 });
 for (const type of ['pointerup', 'pointercancel'] as const) {
   addEventListener(type, (e) => {
@@ -291,6 +384,10 @@ $('tingkat').addEventListener('change', (e) => {
   save({ level: Number((e.target as HTMLInputElement).value) });
   const best = saved.best[saved.level];
   $('ajakan').textContent = best ? `Rekormu di ${LEVELS[saved.level].name}: ${clock(best)}. Garis khatulistiwa menunggu lagi.` : INTRO;
+});
+$('corak').addEventListener('change', (e) => {
+  save({ livery: Number((e.target as HTMLInputElement).value) });
+  wear();
 });
 $('tanpa').addEventListener('click', () => {
   rival = null;
@@ -361,7 +458,8 @@ addEventListener('hashchange', () => {
 
 /* ---------- Begin ---------- */
 
-$('cara').textContent = touch ? 'Ketuk kiri dan kanan layar bergantian buat mengayuh. Tahan satu sisi buat belok.' : 'Tekan ← dan → bergantian buat mengayuh. Tahan satu sisi buat belok.';
+$('cara').textContent = touch ? 'Ketuk kiri dan kanan layar bergantian buat mengayuh, tahan satu sisi buat belok. Tombol tengah buat ngegas.' : 'Tekan ← dan → bergantian buat mengayuh, tahan satu sisi buat belok. Spasi buat ngegas.';
+$('ajak').textContent = touch ? 'Gas' : 'Spasi: gas';
 document.querySelector<HTMLInputElement>(`#tingkat input[value="${saved.level}"]`)!.checked = true;
 toggleSound(saved.sound);
 fit();

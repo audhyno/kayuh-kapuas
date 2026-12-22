@@ -13,9 +13,10 @@ export interface Run {
 
 export const EVERY = 0.5;
 export const NAME_MAX = 18;
-const VERSION = 1;
+/** Links of the first version stored places across the river more finely, but could not reach the canal. */
+const VERSION = 2;
 const ALONG = 0.05;
-const ACROSS = 0.25;
+const ACROSS: Record<number, number> = { 1: 0.25, 2: 0.45 };
 const MAX_POINTS = 1200;
 
 export const cleanName = (raw: string) => [...raw.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, NAME_MAX).join('');
@@ -39,7 +40,7 @@ export function encodeRun(run: Run): string {
     const step = clamp(Math.round((p.s - s) / ALONG), 0, 255);
     s += step * ALONG;
     body[i++] = step;
-    body[i++] = clamp(Math.round(p.d / ACROSS), -128, 127) & 255;
+    body[i++] = clamp(Math.round(p.d / ACROSS[VERSION]), -128, 127) & 255;
   }
   const all = new Uint8Array(body.length + 1);
   all.set(body);
@@ -57,7 +58,8 @@ export function decodeRun(text: string): Run | null {
     return null;
   }
   const body = all.subarray(0, -1);
-  if (body[0] !== VERSION || checksum(body) !== all[all.length - 1]) return null;
+  const across = ACROSS[body[0]];
+  if (!across || checksum(body) !== all[all.length - 1]) return null;
   const level = body[1];
   const time = (body[2] << 16) | (body[3] << 8) | body[4];
   const from = 6 + body[5];
@@ -68,7 +70,7 @@ export function decodeRun(text: string): Run | null {
   let s = 0;
   for (let i = from; i < body.length; i += 2) {
     s += body[i] * ALONG;
-    track.push({ s, d: ((body[i + 1] << 24) >> 24) * ACROSS });
+    track.push({ s, d: ((body[i + 1] << 24) >> 24) * across });
   }
   if (Math.abs(track.length * EVERY - time / 100) > 2 || s < LENGTH - 40 || s > LENGTH + 60) return null;
   return { name: name || 'Temanmu', level, time, track };

@@ -12,14 +12,18 @@ interface PosterOptions {
   ghost?: boolean;
   /** Same raster, but stepless: 1 is solid. */
   solid?: { value: number };
+  /** Lettering and patterns. */
+  map?: THREE.Texture | null;
+  /** Glowing parts keep their own color, like a sign with a lamp on it, instead of lighting up like a window. */
+  lit?: boolean;
 }
 
 /**
  * One paint for everything that is not water or sky: flat areas of light and shade like on a
  * printed travel poster, lamps that turn on at dusk, and haze that takes the color of the sky.
  */
-export function poster({ sway = false, jump = false, side = THREE.FrontSide, ghost = false, solid }: PosterOptions = {}): THREE.MeshToonMaterial {
-  const m = new THREE.MeshToonMaterial({ vertexColors: true, side });
+export function poster({ sway = false, jump = false, side = THREE.FrontSide, ghost = false, solid, map = null, lit = false }: PosterOptions = {}): THREE.MeshToonMaterial {
+  const m = new THREE.MeshToonMaterial({ vertexColors: true, side, map });
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, sky, solid ? { uSolid: solid } : {});
     shader.vertexShader = shader.vertexShader
@@ -66,14 +70,14 @@ export function poster({ sway = false, jump = false, side = THREE.FrontSide, gho
         vec3 look = normalize(vWorld - cameraPosition);
         float rim = pow(max(dot(look, uSun), 0.0), 4.0) * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);
         outgoingLight += diffuseColor.rgb * uSunColor * rim * uSunLight * 0.32;
-        outgoingLight = mix(outgoingLight, vec3(1.0, 0.62, 0.22) * 1.7, vGlow * uDusk);
+        outgoingLight = mix(outgoingLight, ${lit ? 'diffuseColor.rgb * 1.05' : 'vec3(1.0, 0.62, 0.22) * 1.7'}, vGlow * uDusk);
         outgoingLight = withHaze(outgoingLight, vWorld, cameraPosition);
         ${ghost ? 'if (mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) > 0.5) discard; outgoingLight = mix(outgoingLight, vec3(0.95, 1.0, 0.92), 0.6);' : ''}
         ${solid ? 'if (uSolid < 0.99 && fract(dot(floor(gl_FragCoord.xy), vec2(0.7548777, 0.5698403))) > uSolid) discard;' : ''}
         #include <opaque_fragment>`,
       );
   };
-  m.customProgramCacheKey = () => `poster-${sway}-${jump}-${ghost}-${!!solid}`;
+  m.customProgramCacheKey = () => `poster-${sway}-${jump}-${ghost}-${!!solid}-${lit}`;
   return m;
 }
 
@@ -120,6 +124,13 @@ export class Builder {
   within(at: [number, number, number], turn: number, draw: () => void, size = 1) {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(...at), new THREE.Quaternion().setFromAxisAngle(UP, turn), new THREE.Vector3(size, size, size));
     this.stack.push(this.stack[this.stack.length - 1].clone().multiply(m));
+    draw();
+    this.stack.pop();
+  }
+
+  /** The same with any placement, such as a spot on the bank. */
+  on(place: THREE.Matrix4, draw: () => void) {
+    this.stack.push(this.stack[this.stack.length - 1].clone().multiply(place));
     draw();
     this.stack.pop();
   }

@@ -1,5 +1,5 @@
 import { clamp, wrap } from './math.ts';
-import { crossCurrent, current, locate, slice } from './river.ts';
+import { crossCurrent, current, inParit, locate, slice, type Contact } from './river.ts';
 
 export type Side = -1 | 1;
 /** How well a stroke was timed. */
@@ -11,7 +11,12 @@ export const WINDOW = { from: 0.45, to: 0.7 };
 /** Holding a side longer than this drags the paddle and turns the boat. */
 export const HOLD = 0.17;
 
-export const BOAT = { length: 5.6, reach: 1.75, radius: 0.72 };
+/** The hull as circles: how far ahead of the middle, and how wide. Close enough together that nothing slips between them. */
+export const HULL: readonly (readonly [number, number])[] = [[2.6, 0.28], [1.4, 0.5], [0, 0.56], [-1.4, 0.5], [-2.6, 0.28]];
+/** Resistance against turning, for a hull of six metres and weight 1. */
+const INERTIA = 2.9;
+/** One shout of the crew: seconds of extra speed. */
+export const GAS = 2.2;
 
 export interface Boat {
   x: number;
@@ -46,6 +51,14 @@ export interface Boat {
   clean: number;
   /** 1 once the boat lies still after the finish. */
   anchor: number;
+  /** 0 to 1; every third is one burst of speed. */
+  energy: number;
+  /** Seconds left of a burst. */
+  gas: number;
+  /** 0 to 1 while riding the wake of a boat ahead. */
+  draft: number;
+  /** Seconds in a row spent touching something. */
+  stuck: number;
 }
 
 export function makeBoat(s: number, d: number, power = 1, help = 0.4): Boat {
@@ -56,7 +69,7 @@ export function makeBoat(s: number, d: number, power = 1, help = 0.4): Boat {
     h: c.h,
     u: 0, v: 0, r: 0, s, d,
     since: 9, last: 1, timing: 'telat', rhythm: 0,
-    hold: 0, held: 0, dazed: 0, power, help, tangled: 0, strokes: 0, clean: 0, anchor: 0,
+    hold: 0, held: 0, dazed: 0, power, help, tangled: 0, strokes: 0, clean: 0, anchor: 0, energy: 0, gas: 0, draft: 0, stuck: 0,
   };
 }
 
@@ -70,39 +83,54 @@ export function stroke(b: Boat, side: Side): Timing {
   if (!alternates) q *= 0.6;
   if (timing === 'pas' && alternates) b.rhythm = Math.min(1, b.rhythm + 0.075);
   else if (timing === 'awal') b.rhythm = Math.max(0, b.rhythm - 0.13);
-  b.u += (1.32 + 1.12 * b.rhythm) * q * b.power;
+  b.u += (1.32 + 1.12 * b.rhythm) * q * b.power * (b.gas > 0 ? 1.3 : 1);
   if (b.hold === -side) b.r += b.hold * 0.09;
   b.last = side;
   b.timing = timing;
   b.since = 0;
   b.strokes++;
-  if (timing === 'pas') b.clean++;
+  if (timing === 'pas') {
+    b.clean++;
+    if (alternates) b.energy = Math.min(1, b.energy + 0.003 + 0.008 * b.rhythm);
+  }
   return timing;
 }
 
-/** Moves a boat by one step. Returns the speed at which it hit a bank, or 0. */
-export function move(b: Boat, dt: number): number {
+/** Uses a third of the energy for a burst of speed. */
+export function burst(b: Boat): boolean {
+  if (b.energy < 0.333 || b.gas > 0.4) return false;
+  b.energy = Math.max(0, b.energy - 0.3334);
+  b.gas = GAS;
+  b.u += 1.4;
+  return true;
+}
+
+/** Moves a boat by one step through open water. */
+export function move(b: Boat, dt: number) {
   b.since += dt;
   b.dazed = Math.max(0, b.dazed - dt);
+  b.gas = Math.max(0, b.gas - dt);
   b.held = b.hold ? b.held + dt : 0;
   if (b.since > 1.1) b.rhythm = Math.max(0, b.rhythm - 0.22 * dt);
 
   const river = slice(b.s);
   const steering = b.hold !== 0 && b.held > HOLD;
-  let turn = -2.6 * b.r + wrap(river.h - b.h) * b.help;
+  // Someone who is wedged in somewhere gets turned back along the river.
+  let turn = -2.6 * b.r + wrap(river.h - b.h) * (b.help + Math.min(2.4, Math.max(0, b.stuck - 0.5) * 2));
   // It always comes to rest pointing at the other bank, so the far side of the river stays in view.
   if (b.anchor) turn += (wrap(river.h + (b.d > 0 ? -1 : 1) * (b.anchor > 0.25 ? 1.25 : 1.8) - b.h) * 1.9 - b.r) * Math.min(1, b.anchor * 4);
   if (steering) turn += b.hold * (0.55 + 0.115 * Math.min(b.u, 10));
   b.r += turn * dt;
   b.h = wrap(b.h + b.r * dt);
 
-  const drag = 0.05 * b.u + 0.044 * b.u * Math.abs(b.u) + (steering ? 0.16 * b.u : 0) + b.tangled * 0.75 * b.u + b.anchor * 0.85 * b.u;
+  if (b.gas > 0) b.u += 3.2 * b.power * dt;
+  const drag = (0.05 * b.u + 0.044 * b.u * Math.abs(b.u)) * (1 - 0.24 * b.draft) + (steering ? 0.16 * b.u : 0) + b.tangled * 0.75 * b.u + b.anchor * 0.85 * b.u;
   b.u -= drag * dt;
   // The hull slides a little sideways in a turn.
   b.v += (-3.1 * b.v - b.u * b.r * 0.55) * dt;
 
   const flow = current(b.s, b.d) * (1 - b.anchor);
-  const cross = crossCurrent(b.s) * (1 - b.anchor);
+  const cross = inParit(b.s, b.d) ? 0 : crossCurrent(b.s) * (1 - b.anchor);
   const sh = Math.sin(b.h);
   const ch = Math.cos(b.h);
   const sr = Math.sin(river.h);
@@ -110,68 +138,100 @@ export function move(b: Boat, dt: number): number {
   b.x += (sh * b.u + ch * b.v + sr * flow + cr * cross) * dt;
   b.z += (-ch * b.u + sh * b.v - cr * flow + sr * cross) * dt;
 
+  settle(b);
+}
+
+/** Works out where on the river the boat is. */
+export function settle(b: Boat) {
   const p = locate(b.x, b.z, b.s);
   b.s = p.s;
   b.d = p.d;
-  return bank(b);
 }
 
-function bank(b: Boat): number {
-  const c = slice(b.s);
-  const lean = Math.abs(Math.sin(b.h - c.h)) * BOAT.reach;
-  const min = -c.left + 1.1 + lean;
-  const max = c.right - 1.1 - lean;
-  if (b.d >= min && b.d <= max) return 0;
-  const side: Side = b.d < min ? -1 : 1;
-  const over = side < 0 ? min - b.d : b.d - max;
-  b.x -= Math.cos(c.h) * side * over;
-  b.z -= Math.sin(c.h) * side * over;
-  b.d -= side * over;
-  const into = Math.max(0, Math.sin(b.h - c.h) * side * b.u + b.v * side);
-  // Turn the bow back along the river.
-  b.h = wrap(b.h - side * Math.min(0.05, 0.02 + into * 0.02));
-  b.r -= side * into * 0.16;
-  b.v = -side * into * 0.3;
-  b.u *= 1 - clamp(into * 0.16, 0.012, 0.5);
-  if (into > 0.9) b.rhythm *= 0.5;
-  return into;
+/** Middle of one of the hull's circles. */
+const spot = (b: Boat, ahead: number) => ({ x: b.x + Math.sin(b.h) * ahead, z: b.z - Math.cos(b.h) * ahead });
+
+/** Speed of the hull at a point along its length. */
+function speedAt(b: Boat, ahead: number) {
+  const sh = Math.sin(b.h);
+  const ch = Math.cos(b.h);
+  const side = b.v + b.r * ahead;
+  return { x: sh * b.u + ch * side, z: -ch * b.u + sh * side };
 }
 
-/** The two circles that stand for the hull. */
-export function hull(b: Boat, front: boolean) {
-  const o = front ? BOAT.reach : -BOAT.reach;
-  return { x: b.x + Math.sin(b.h) * o, z: b.z - Math.cos(b.h) * o };
+/** Changes speed and turning by a knock at one point of the hull. */
+function knock(b: Boat, ahead: number, nx: number, nz: number, power: number) {
+  const sh = Math.sin(b.h);
+  const ch = Math.cos(b.h);
+  const across = nx * ch + nz * sh;
+  b.u += (nx * sh - nz * ch) * power;
+  b.v += across * power;
+  b.r = clamp(b.r + (across * ahead * power) / INERTIA, -1.15, 1.15);
 }
 
-/** Pushes a boat out of a solid circle. Returns the speed of the hit, or 0. */
-export function bumpInto(b: Boat, x: number, z: number, radius: number, mass = 1): number {
+const heavy = (b: Boat, ahead: number, nx: number, nz: number) => 1 + ((nx * Math.cos(b.h) + nz * Math.sin(b.h)) * ahead) ** 2 / INERTIA;
+
+/**
+ * Pushes the hull out of something solid. `test` tells how deep a circle reaches into it.
+ * Returns the speed of the hit; 0 when nothing was touched, a little more than 0 for a rub.
+ */
+export function meet(b: Boat, test: (x: number, z: number, radius: number) => Contact | null): number {
   let hit = 0;
-  for (const front of [true, false]) {
-    const c = hull(b, front);
-    const dx = c.x - x;
-    const dz = c.z - z;
-    const reach = radius + BOAT.radius;
-    const dist = Math.hypot(dx, dz) || 0.001;
-    if (dist >= reach) continue;
-    const nx = dx / dist;
-    const nz = dz / dist;
-    b.x += nx * (reach - dist);
-    b.z += nz * (reach - dist);
-    const sh = Math.sin(b.h);
-    const ch = Math.cos(b.h);
-    const vx = sh * b.u + ch * b.v;
-    const vz = -ch * b.u + sh * b.v;
-    const into = -(vx * nx + vz * nz);
-    // Which way the push turns the hull.
-    const lever = (front ? 1 : -1) * (nx * ch + nz * sh);
-    b.r += clamp(lever * (0.25 + Math.max(0, into) * 0.12), -0.9, 0.9) * mass;
+  for (let pass = 0; pass < 3; pass++) {
+    let worst: Contact | null = null;
+    let at = 0;
+    for (const [ahead, radius] of HULL) {
+      const p = spot(b, ahead);
+      const c = test(p.x, p.z, radius);
+      if (c && (!worst || c.depth > worst.depth)) {
+        worst = c;
+        at = ahead;
+      }
+    }
+    if (!worst) break;
+    const { nx, nz, depth } = worst;
+    b.x += nx * depth;
+    b.z += nz * depth;
+    const v = speedAt(b, at);
+    const into = -((v.x - (worst.vx ?? 0)) * nx + (v.z - (worst.vz ?? 0)) * nz);
+    hit = Math.max(hit, 0.01, into);
     if (into <= 0) continue;
-    const give = into * (1 + 0.25) * mass;
-    const wx = vx + nx * give;
-    const wz = vz + nz * give;
-    b.u = wx * sh - wz * ch;
-    b.v = wx * ch + wz * sh;
-    hit = Math.max(hit, into);
+    knock(b, at, nx, nz, (into * 1.22) / heavy(b, at, nx, nz));
+    // Wood on wood takes away some of the speed along the wall as well.
+    b.u *= 1 - clamp(into * 0.035, 0.004, 0.3);
   }
   return hit;
+}
+
+/** Two boats push each other aside. Returns the speed at which they met. */
+export function shove(a: Boat, b: Boat): number {
+  let depth = 0;
+  let best: { fa: number; fb: number; nx: number; nz: number } | null = null;
+  for (const [fa, ra] of HULL) {
+    const p = spot(a, fa);
+    for (const [fb, rb] of HULL) {
+      const q = spot(b, fb);
+      const dx = p.x - q.x;
+      const dz = p.z - q.z;
+      const dist = Math.hypot(dx, dz);
+      const over = ra + rb - dist;
+      if (over <= depth) continue;
+      depth = over;
+      best = dist > 0.001 ? { fa, fb, nx: dx / dist, nz: dz / dist } : { fa, fb, nx: Math.cos(a.h), nz: Math.sin(a.h) };
+    }
+  }
+  if (!best) return 0;
+  const { fa, fb, nx, nz } = best;
+  a.x += nx * depth * 0.5;
+  a.z += nz * depth * 0.5;
+  b.x -= nx * depth * 0.5;
+  b.z -= nz * depth * 0.5;
+  const va = speedAt(a, fa);
+  const vb = speedAt(b, fb);
+  const into = -((va.x - vb.x) * nx + (va.z - vb.z) * nz);
+  if (into <= 0) return 0.01;
+  const power = (into * 1.2) / (heavy(a, fa, nx, nz) + heavy(b, fb, nx, nz));
+  knock(a, fa, nx, nz, power);
+  knock(b, fb, -nx, -nz, power);
+  return into;
 }

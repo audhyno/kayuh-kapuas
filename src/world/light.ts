@@ -103,9 +103,12 @@ export class Light {
   }
 
   shadows(size: number) {
-    this.sun.castShadow = size > 0;
-    if (!size) return;
     const s = this.sun.shadow;
+    // Turning shadows off for real would make the browser prepare every material again, right in the middle of a race.
+    s.intensity = size ? 1 : 0;
+    s.autoUpdate = size > 0;
+    this.sun.castShadow = true;
+    if (!size) return;
     s.mapSize.set(size, size);
     s.bias = -0.0006;
     s.normalBias = 0.06;

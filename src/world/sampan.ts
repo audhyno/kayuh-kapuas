@@ -3,61 +3,136 @@ import { TEMPO, type Boat } from '../sim/boat.ts';
 import { clamp, ease, lerp, smooth } from '../sim/math.ts';
 import { Builder, PAINT as C, poster, shape } from './kit.ts';
 
-export const TEAMS = [
-  { name: 'Kamu', hull: '#1f7a56', trim: '#f2b632', shirt: '#f5bb2f', hat: '#f8ebc4' },
-  { name: 'Arwana', hull: '#c7362a', trim: '#f6e3b4', shirt: '#c7362a', hat: '#f3ecd8' },
-  { name: 'Enggang', hull: '#26302c', trim: '#f2b632', shirt: '#26302c', hat: '#e0a83a' },
-  { name: 'Tengkawang', hull: '#8a4f7e', trim: '#f3ecd8', shirt: '#8a4f7e', hat: '#efd9a0' },
-  { name: 'Belida', hull: '#2c6b8f', trim: '#f3ecd8', shirt: '#2c6b8f', hat: '#d9cba6' },
+type Pattern = 'insang' | 'segi' | 'garis' | 'bulat' | 'polos';
+
+export interface Team {
+  name: string;
+  hull: string;
+  trim: string;
+  shirt: string;
+  hat: string;
+  pattern: Pattern;
+}
+
+/** Paint jobs for the player's boat, and how many oranges it takes to earn each of them. */
+export const LIVERIES: (Team & { price: number })[] = [
+  { name: 'Keraton', price: 0, hull: '#1f7a56', trim: '#f2b632', shirt: '#f5bb2f', hat: '#f8ebc4', pattern: 'insang' },
+  { name: 'Caping', price: 30, hull: '#2a83a8', trim: '#f6e3b4', shirt: '#2a83a8', hat: '#f2b632', pattern: 'segi' },
+  { name: 'Meriam karbit', price: 80, hull: '#f2b632', trim: '#c7362a', shirt: '#c7362a', hat: '#f8ebc4', pattern: 'garis' },
+  { name: 'Jeruk siam', price: 150, hull: '#e8801f', trim: '#2f7d3a', shirt: '#e8801f', hat: '#cfe08a', pattern: 'bulat' },
+  { name: 'Lidah buaya', price: 230, hull: '#7fb443', trim: '#f3ecd8', shirt: '#7fb443', hat: '#f8ebc4', pattern: 'segi' },
+  { name: 'Songket', price: 330, hull: '#3d1c44', trim: '#e9b84a', shirt: '#5b2a63', hat: '#e9b84a', pattern: 'segi' },
 ];
 
-const LENGTH = 6;
-const FLOOR = 0.12;
+export const TEAMS: Team[] = [
+  LIVERIES[0],
+  { name: 'Arwana', hull: '#c7362a', trim: '#f6e3b4', shirt: '#c7362a', hat: '#f3ecd8', pattern: 'segi' },
+  { name: 'Enggang', hull: '#26302c', trim: '#f2b632', shirt: '#26302c', hat: '#e0a83a', pattern: 'garis' },
+  { name: 'Tengkawang', hull: '#8a4f7e', trim: '#f3ecd8', shirt: '#8a4f7e', hat: '#efd9a0', pattern: 'insang' },
+  { name: 'Belida', hull: '#2c6b8f', trim: '#f3ecd8', shirt: '#2c6b8f', hat: '#d9cba6', pattern: 'bulat' },
+];
 
-/** Half width and height of the hull along its length; t runs from stern (0) to bow (1). */
-const wide = (t: number) => 0.5 * Math.sin(Math.PI * clamp(0.07 + t * 0.9, 0, 1)) ** 0.62;
-const rim = (t: number) => 0.4 + 0.62 * Math.abs(t - 0.5) ** 2.7 * 5.2 + (t > 0.5 ? 0.16 * smooth(0.7, 1, t) : 0);
-const keel = (t: number) => -0.2 + 0.52 * smooth(0.3, 0.52, Math.abs(t - 0.5));
+const LENGTH = 5.8;
+const FLOOR = 0.14;
 
-/** Long narrow sampan with raised ends. Bow points to -z. */
-function hull(paint: string, trim: string): THREE.BufferGeometry {
-  const b = new Builder(3);
-  const rows = 22;
-  const strip = (ring: (t: number) => [number, number][], color: string, inward = false) => {
+/** Half width and heights of the hull along its length; t runs from stern (0) to bow (1). Both ends close in a sharp stem. */
+const end = (t: number) => Math.abs(2 * t - 1);
+const wide = (t: number) => 0.52 * (1 - end(t) ** 2.7) ** 0.78;
+const rim = (t: number) => 0.42 + 0.5 * end(t) ** 2.8 + (t > 0.5 ? 0.16 * smooth(0.7, 1, t) : 0);
+const keel = (t: number) => -0.2 + 0.5 * smooth(0.6, 1, end(t));
+const floor = (t: number) => Math.max(FLOOR, keel(t) + 0.12);
+const LEDGE = 0.075;
+
+type Ring = [number, number][];
+
+/** Sheet of hull between `from` and `to`, for one side or mirrored for the other. */
+function sheet(b: Builder, rows: number, length: number, from: number, to: number, ring: (t: number) => Ring, color: string) {
+  for (const s of [1, -1]) {
     const pts: [number, number, number][] = [];
     const faces: [number, number, number][] = [];
     const n = ring(0.5).length;
     for (let i = 0; i <= rows; i++) {
-      const t = i / rows;
-      const z = (0.5 - t) * LENGTH;
-      for (const [x, y] of ring(t)) pts.push([x, y, z]);
+      const t = from + ((to - from) * i) / rows;
+      for (const [x, y] of ring(t)) pts.push([x * s, y, (0.5 - t) * length]);
       if (!i) continue;
       for (let k = 1; k < n; k++) {
         const c = i * n + k;
         const a = c - n;
-        if (inward) faces.push([a - 1, c, a], [a - 1, c - 1, c]);
-        else faces.push([a - 1, a, c], [a - 1, c, c - 1]);
+        if (s < 0) faces.push([a - 1, a, c], [a - 1, c, c - 1]);
+        else faces.push([a - 1, c, a], [a - 1, c - 1, c]);
       }
     }
     b.add(shape(pts, faces), color, { round: true, vary: 0 });
-  };
-  for (const s of [1, -1]) {
-    const flip = s < 0;
-    const side = (list: [number, number][]) => (flip ? list.map(([x, y]) => [-x, y] as [number, number]) : list);
-    strip((t) => side([[0, keel(t)], [wide(t) * 0.66, keel(t) + 0.1], [wide(t) * 0.94, lerp(keel(t), rim(t), 0.66)]]), paint, !flip);
-    strip((t) => side([[wide(t) * 0.94, lerp(keel(t), rim(t), 0.66)], [wide(t), rim(t)]]), trim, !flip);
-    strip((t) => side([[wide(t), rim(t)], [Math.max(0, wide(t) - 0.09), rim(t) + 0.02]]), C.gading, !flip);
-    strip((t) => side([[Math.max(0, wide(t) - 0.09), rim(t) + 0.02], [wide(t) * 0.7, Math.max(FLOOR, keel(t) + 0.12)], [0, Math.max(FLOOR, keel(t) + 0.12)]]), '#8d6240', !flip);
   }
-  // Gill marks of corak insang along both sides.
-  for (let i = 0; i < 21; i++) {
-    const t = 0.2 + i * 0.031;
-    for (const s of [-1, 1]) for (const k of [-1, 1]) b.box(0.012, 0.1, 0.026, C.gading, { at: [s * (wide(t) * 0.975 + 0.006), lerp(keel(t), rim(t), 0.83) + k * 0.033, (0.5 - t) * LENGTH + 0.012], turn: [k * 0.62, 0, 0], vary: 0 });
+}
+
+/** Long narrow sampan with raised ends. Bow points to -z. */
+export function sampanHull(paint: string, trim: string, pattern: Pattern, rows = 26, length = LENGTH): THREE.BufferGeometry {
+  const b = new Builder(3);
+  const inner = (t: number) => Math.max(0, wide(t) - LEDGE);
+  const band = (t: number) => lerp(keel(t), rim(t), 0.62);
+  sheet(b, rows, length, 0, 1, (t) => [[0, keel(t)], [wide(t) * 0.62, keel(t) + 0.08], [wide(t) * 0.93, band(t)]], paint);
+  sheet(b, rows, length, 0, 1, (t) => [[wide(t) * 0.93, band(t)], [wide(t), rim(t)]], trim);
+  sheet(b, rows, length, 0, 1, (t) => [[wide(t), rim(t)], [wide(t) * 1.02, rim(t) + 0.035], [inner(t), rim(t) + 0.03]], C.gading);
+  sheet(b, rows, length, 0.05, 0.95, (t) => [[inner(t), rim(t) + 0.03], [Math.min(inner(t), wide(t) * 0.72), floor(t)], [0, floor(t)]], '#8d6240');
+  // Small decks close both ends.
+  for (const [from, to] of [[0, 0.13], [0.84, 1]] as const) sheet(b, 5, length, from, to, (t) => [[inner(t) + 0.01, rim(t) + 0.02], [0, rim(t) + 0.05]], '#a5764a');
+  const z = (t: number) => (0.5 - t) * length;
+  // A board below each deck closes the space behind it.
+  for (const t of [0.135, 0.835]) {
+    const low = Math.min(inner(t), wide(t) * 0.72);
+    const pts: [number, number, number][] = [[-inner(t), rim(t) + 0.03, z(t)], [inner(t), rim(t) + 0.03, z(t)], [low, floor(t), z(t)], [-low, floor(t), z(t)]];
+    b.add(shape(pts, t < 0.5 ? [[0, 1, 2], [0, 2, 3]] : [[0, 2, 1], [0, 3, 2]]), '#7a5236', { vary: 0 });
   }
-  for (const t of [0.24, 0.68, 0.8]) b.box(wide(t) * 1.86, 0.06, 0.24, C.kayu, { at: [0, rim(t) - 0.07, (0.5 - t) * LENGTH] });
-  b.tube(0.03, 0.06, 0.34, C.kuning, { at: [0, rim(1) + 0.13, -LENGTH / 2 + 0.05], sides: 6 });
+  for (let t = 0.17; t < 0.84; t += 0.067) b.box(wide(t) * 1.36, 0.05, 0.07, '#6f4a30', { at: [0, floor(t) + 0.02, z(t)] });
+  for (const t of [0.2, 0.62, 0.74]) b.box(inner(t) * 1.98, 0.05, 0.22, '#b98a5a', { at: [0, rim(t) - 0.08, z(t)] });
+  if (rows < 12) return b.build();
+
+  // Carved stems.
+  for (const [t, lean] of [[1, -1], [0, 1]] as const) {
+    const at = z(t);
+    const y = rim(t);
+    b.bar([0, keel(t) - 0.02, at - lean * 0.03], [0, y + 0.06, at + lean * 0.02], 0.07, trim);
+    // The stern stays low, so that it does not hide the paddler.
+    if (!t) {
+      b.ball(0.06, C.merah, { at: [0, y + 0.1, at], detail: 1 });
+      continue;
+    }
+    b.bar([0, y, at], [0, y + 0.24, at + lean * 0.1], 0.075, trim);
+    b.bar([0, y + 0.22, at + lean * 0.1], [0, y + 0.4, at + lean * 0.02], 0.055, C.gading);
+    b.ball(0.055, C.merah, { at: [0, y + 0.43, at], detail: 1 });
+  }
+  const skin = (t: number, high: number, s: number): [number, number, number] => [s * (lerp(wide(t) * 0.93, wide(t), high) + 0.006), lerp(band(t), rim(t), high), z(t)];
+  // The pattern has to stand out from the band it is painted on.
+  const { r, g, b: blue } = new THREE.Color(trim);
+  const mark = 0.3 * r + 0.59 * g + 0.11 * blue > 0.3 ? paint : C.gading;
+  for (let i = 0; i < 24; i++) {
+    const t = 0.15 + i * 0.0305;
+    for (const s of [-1, 1]) {
+      const at = skin(t, 0.5, s);
+      const turn = Math.atan2(wide(t + 0.02) - wide(t - 0.02), 0.04 * length) * s;
+      // Gills of the weave called corak insang.
+      if (pattern === 'insang') for (const k of [-1, 1]) b.box(0.014, 0.095, 0.026, mark, { at: [at[0], at[1] + k * 0.032, at[2]], turn: [k * 0.62, turn, 0], vary: 0 });
+      else if (pattern === 'segi') b.box(0.014, 0.07, 0.07, mark, { at, turn: [Math.PI / 4, turn, 0], vary: 0 });
+      else if (pattern === 'garis' && i % 2) b.box(0.014, 0.17, 0.09, mark, { at, turn: [0, turn, 0], vary: 0 });
+      else if (pattern === 'bulat' && i % 2) b.ball(0.05, mark, { at, size: [0.3, 1, 1], detail: 1, vary: 0 });
+    }
+  }
   return b.build();
 }
+
+/** Closes the opening of the hull for the water only, so the river never shows up inside the boat. */
+function lid(): THREE.Mesh {
+  const b = new Builder(1);
+  sheet(b, 20, LENGTH, 0.02, 0.98, (t) => [[wide(t) * 0.985, rim(t) - 0.02], [0, rim(t) - 0.02]], '#fff');
+  const g = b.build();
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
+  // After everything solid, before the water.
+  m.renderOrder = LID;
+  m.layers.set(1);
+  return m;
+}
+export const LID = 0.5;
 
 const limb = (b: Builder, len: number, r0: number, r1: number, paint: string) => b.tube(r1, r0, len, paint, { at: [0, len / 2, 0], sides: 8 });
 const part = (make: (b: Builder) => void) => {
@@ -88,12 +163,14 @@ export class Sampan {
   /** Where the blade is, for splashes. */
   readonly blade = new THREE.Vector3();
 
+  /** Waves of a ship nearby, 0 to 1. */
+  swell = 0;
+
   /** 1 is solid; lower lets the picture through when the boat blocks the view. */
   readonly solid = { value: 1 };
 
-  constructor(team: number, ghost = false) {
-    const t = TEAMS[team];
-    this.seed = team * 1.9;
+  constructor(t: Team, seat: number, ghost = false) {
+    this.seed = seat * 1.9;
     const paint = poster({ ghost, solid: this.solid });
     const add = (g: THREE.BufferGeometry, to: THREE.Object3D) => {
       const m = new THREE.Mesh(g, paint);
@@ -102,7 +179,8 @@ export class Sampan {
       to.add(m);
       return m;
     };
-    add(hull(t.hull, t.trim), this.body);
+    add(sampanHull(t.hull, t.trim, t.pattern), this.body);
+    this.body.add(lid());
     // Kneeling legs.
     add(part((b) => {
       for (const s of [-1, 1]) {
@@ -140,15 +218,15 @@ export class Sampan {
   }
 
   /** `turn` is the turning speed, used to lean into a bend. */
-  update(b: Pick<Boat, 'x' | 'z' | 'h' | 'u' | 'r' | 'since' | 'last' | 'hold' | 'held' | 'dazed' | 'rhythm'>, time: number, dt: number) {
+  update(b: Pick<Boat, 'x' | 'z' | 'h' | 'u' | 'r' | 'since' | 'last' | 'hold' | 'held' | 'dazed' | 'rhythm' | 'gas'>, time: number, dt: number) {
     const speed = clamp(b.u / 9, 0, 1.2);
     const pull = b.since < 0.34 ? Math.sin((b.since / 0.34) * Math.PI) : 0;
     this.roll = lerp(this.roll, clamp(b.r, -1, 1) * 0.16 * speed + b.last * pull * 0.045 + (b.dazed > 0 ? Math.sin(time * 24) * 0.14 * b.dazed : 0), ease(9, dt));
-    this.pitch = lerp(this.pitch, 0.018 + speed * 0.028 + pull * 0.022, ease(8, dt));
+    this.pitch = lerp(this.pitch, 0.018 + speed * 0.028 + pull * 0.022 + (b.gas > 0 ? 0.045 : 0), ease(8, dt));
     const wave = Math.sin(time * 1.7 + this.seed) * 0.035 + Math.sin(time * 2.9 + b.x * 0.1) * 0.02;
-    this.group.position.set(b.x, wave - 0.03, b.z);
+    this.group.position.set(b.x, wave - 0.03 + Math.sin(time * 2.6) * 0.09 * this.swell, b.z);
     this.group.rotation.set(0, -b.h, 0);
-    this.body.rotation.set(this.pitch + Math.sin(time * 1.9 + this.seed) * 0.012, 0, -this.roll + Math.sin(time * 1.3 + this.seed) * 0.018);
+    this.body.rotation.set(this.pitch + Math.sin(time * 1.9 + this.seed) * 0.012 + Math.sin(time * 2.6 + 1) * 0.035 * this.swell, 0, -this.roll + Math.sin(time * 1.3 + this.seed) * 0.018 + Math.sin(time * 2.1) * 0.09 * this.swell);
 
     // Swing over to the other side for the next stroke, unless this side is held as a rudder.
     const steering = b.hold !== 0 && b.held > 0.17 && b.since > 0.3;
@@ -181,6 +259,12 @@ export class Sampan {
     const near = side >= 0 ? 1 : 0;
     this.reach(0, near ? top : low);
     this.reach(1, near ? low : top);
+  }
+
+  dispose() {
+    this.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+    });
   }
 
   /** Two-part arm from the shoulder to a hand. */

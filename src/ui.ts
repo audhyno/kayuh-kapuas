@@ -18,6 +18,7 @@ export class Hud {
   private readonly seen = new Map<string, string | number>();
   private placeTimer = 0;
   private hintTimer = 0;
+  private readonly pips = [...$('tenaga').children] as HTMLElement[];
 
   constructor() {
     const rail = $('mistar');
@@ -60,6 +61,7 @@ export class Hud {
     rail.append(...this.marks);
     $('tempat').classList.remove('ada');
     $('hitung').textContent = '';
+    $('seru').textContent = '';
     this.hint('');
   }
 
@@ -83,6 +85,8 @@ export class Hud {
       if (this.changed(`b${i}`, x)) m.style.transform = `translateX(${x}px)`;
     });
     this.paddles(me, race.phase === 'jalan');
+    this.energy(me);
+    if (this.changed('jeruk', race.oranges)) $('jeruk').textContent = String(race.oranges);
     const lit = Math.round(me.rhythm * GILLS);
     if (this.changed('irama', lit)) {
       this.gills.forEach((g, i) => g.classList.toggle('nyala', (i < GILLS ? GILLS - i : i - GILLS + 1) <= lit));
@@ -90,6 +94,31 @@ export class Hud {
       meter.classList.toggle('penuh', lit === GILLS);
       meter.setAttribute('aria-valuenow', String(lit * 20));
     }
+  }
+
+  private energy(me: Boat) {
+    this.pips.forEach((p, i) => {
+      const full = Math.round(Math.min(1, Math.max(0, me.energy * 3 - i)) * 20) / 20;
+      if (this.changed(`tenaga${i}`, full)) p.style.setProperty('--isi', String(full));
+    });
+    const state = me.gas > 0 ? 2 : me.energy >= 0.333 ? 1 : 0;
+    if (this.changed('gas', state)) {
+      $('gas').classList.toggle('siap', state === 1);
+      $('gas').classList.toggle('melaju', state === 2);
+      $('tenaga').setAttribute('aria-valuenow', String(Math.round(me.energy * 100)));
+    }
+  }
+
+  /** An orange came on board. */
+  picked() {
+    replay(document.querySelector<HTMLElement>('.jeruk')!, 'baru');
+  }
+
+  /** A shout in the middle of the picture. */
+  cheer(text: string) {
+    const el = $('seru');
+    el.textContent = text;
+    replay(el, 'baru');
   }
 
   private paddles(me: Boat, live: boolean) {

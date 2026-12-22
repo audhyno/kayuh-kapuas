@@ -3,8 +3,10 @@ import type { Timing } from './sim/boat.ts';
 /** Tune of the bronze kettles. Every well timed stroke plays the next note. */
 const TUNE = [0, 3, 2, 4, 3, 5, 4, 2, 0, 2, 3, 5, 6, 5, 3, 2, 4, 6, 7, 6, 5, 3, 4, 2];
 const SCALE = [293.7, 329.6, 370, 440, 493.9, 587.3, 659.3, 740];
+/** Lowest note of the lute in every bar of four strokes. */
+const ROOTS = [0, 0, 4, 3, 0, 1, 3, 0];
 
-/** All sounds are made on the spot: water, frame drum, kettles, log cannons and the crowd. */
+/** All sounds are made on the spot: water, frame drum, kettles, gambus, gong, log cannons and the crowd. */
 export class Sound {
   on = true;
   private context: AudioContext | null = null;
@@ -13,6 +15,11 @@ export class Sound {
   private flow: GainNode | null = null;
   private crowd: GainNode | null = null;
   private note = 0;
+  private strings: { buffer: AudioBuffer; rate: number }[] = [];
+  private beats = 0;
+  private lastStroke = 0;
+  /** Extra cheering after a burst or a narrow miss. */
+  private joy = 0;
 
   /** Browsers only allow sound after someone touched the page. */
   wake() {
@@ -32,8 +39,39 @@ export class Sound {
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    this.strings = SCALE.map((f) => this.string(f / 2));
     this.flow = this.loop(520, 0.7, 'lowpass');
     this.crowd = this.loop(1150, 1.1, 'bandpass');
+  }
+
+  /** A plucked string: a burst of noise that goes round and round and loses its edge. */
+  private string(f: number) {
+    const c = this.context!;
+    const period = Math.round(c.sampleRate / f);
+    const buffer = c.createBuffer(1, Math.round(c.sampleRate * 1.2), c.sampleRate);
+    const d = buffer.getChannelData(0);
+    let soft = 0;
+    for (let i = 0; i < d.length; i++) {
+      if (i < period) d[i] = soft = soft * 0.45 + (Math.random() * 2 - 1) * 0.55;
+      else d[i] = (d[i - period] * 0.5 + (d[i - period - 1] ?? 0) * 0.5) * 0.994;
+    }
+    return { buffer, rate: (f * (period + 0.5)) / c.sampleRate };
+  }
+
+  private pluck(at: number, step: number, volume: number, pan = 0, octave = 1) {
+    const c = this.context!;
+    const { buffer, rate } = this.strings[step % this.strings.length];
+    const src = c.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = rate * octave;
+    const g = c.createGain();
+    g.gain.setValueAtTime(volume, at);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.95 / octave);
+    const p = c.createStereoPanner();
+    p.pan.value = pan;
+    src.connect(g).connect(p).connect(this.out);
+    src.start(at);
+    src.stop(at + 1 / octave);
   }
 
   toggle(on: boolean) {
@@ -68,7 +106,8 @@ export class Sound {
     const t = this.context.currentTime;
     this.flow!.gain.setTargetAtTime(0.02 + Math.min(1, speed / 11) * 0.1, t, 0.3);
     const wave = 0.75 + 0.25 * Math.sin(t * 5.3) * Math.sin(t * 1.7);
-    this.crowd!.gain.setTargetAtTime(people * 0.085 * wave, t, 0.25);
+    this.joy *= 0.985;
+    this.crowd!.gain.setTargetAtTime((people * 0.085 + this.joy * 0.07) * wave, t, 0.25);
   }
 
   private burst(at: number, seconds: number, volume: number, from: number, to: number, type: BiquadFilterType = 'bandpass', q = 0.8, pan = 0) {
@@ -116,10 +155,13 @@ export class Sound {
     this.tone(at, 0.09, volume * 0.3, f * 5.2, f * 5.1, 'triangle', pan);
   }
 
-  stroke(side: number, timing: Timing, rhythm: number) {
+  stroke(side: number, timing: Timing, rhythm: number, gas = false) {
     if (!this.context) return;
     const t = this.context.currentTime;
     const pan = side * 0.35;
+    // The band follows the paddler, not the other way round.
+    const beat = Math.min(0.72, Math.max(0.42, t - this.lastStroke));
+    this.lastStroke = t;
     this.burst(t, 0.26, 0.17, 900, 380, 'bandpass', 0.7, pan);
     this.burst(t + 0.05, 0.3, 0.09, 2400, 1100, 'bandpass', 0.6, pan);
     if (timing === 'awal') {
@@ -133,12 +175,55 @@ export class Sound {
       this.burst(t, 0.06, 0.13, 2600, 1700);
     }
     if (timing !== 'pas') return;
+    const root = ROOTS[Math.floor(this.beats / 4) % ROOTS.length];
+    this.pluck(t, root, 0.26 + rhythm * 0.12, -0.15);
+    if (rhythm > 0.3) {
+      this.pluck(t + beat / 2, (root + [2, 4, 3, 4][this.beats % 4]) % 8, 0.15 + rhythm * 0.09, 0.2, 2);
+      if (this.beats % 4 === 3) this.pluck(t + beat * 0.75, (root + 1) % 8, 0.14, 0.2, 2);
+    }
+    if (gas) for (let i = 1; i < 4; i++) {
+      this.tone(t + (beat * i) / 4, 0.09, 0.2, i === 2 ? 190 : 240, 170);
+      this.burst(t + (beat * i) / 4, 0.05, 0.08, 6400, 5400, 'highpass');
+    }
+    this.beats++;
     if (rhythm > 0.2) this.kettle(t, TUNE[this.note++ % TUNE.length], 0.05 + rhythm * 0.11, pan);
     if (rhythm > 0.55) {
-      this.burst(t + 0.28, 0.05, 0.09, 6200, 5200, 'highpass');
-      this.tone(t + 0.28, 0.1, 0.1, 240, 200);
+      this.burst(t + beat / 2, 0.05, 0.09, 6200, 5200, 'highpass');
+      this.tone(t + beat / 2, 0.1, 0.1, 240, 200);
     }
-    if (rhythm > 0.85) this.burst(t + 0.14, 0.035, 0.05, 6800, 6000, 'highpass');
+    if (rhythm > 0.85) this.burst(t + beat / 4, 0.035, 0.05, 6800, 6000, 'highpass');
+  }
+
+  /** One orange; a row of them climbs the scale. */
+  pick(streak: number) {
+    if (!this.context) return;
+    const t = this.context.currentTime;
+    const f = SCALE[Math.min(7, streak)] * 2;
+    this.tone(t, 0.22, 0.14, f, f, 'triangle');
+    this.tone(t + 0.055, 0.3, 0.1, f * 1.5, f * 1.5);
+  }
+
+  drink() {
+    if (!this.context) return;
+    const t = this.context.currentTime;
+    SCALE.forEach((_, i) => this.kettle(t + i * 0.055, i, 0.1));
+    this.joy = 1;
+  }
+
+  /** Gong and a shout from the banks. */
+  gas() {
+    if (!this.context) return;
+    const t = this.context.currentTime;
+    [[98, 0.42, 2.6], [147.5, 0.16, 1.9], [233, 0.1, 1.3], [271, 0.07, 1]].forEach(([f, v, s]) => this.tone(t, s, v, f, f * 0.985));
+    this.burst(t, 0.5, 0.2, 500, 3400, 'bandpass', 0.8);
+    this.joy = 1.6;
+  }
+
+  whoosh() {
+    if (!this.context) return;
+    const t = this.context.currentTime;
+    this.burst(t, 0.34, 0.24, 500, 2600, 'bandpass', 1.1);
+    this.joy = 1;
   }
 
   /** Log cannon. `far` in metres. */
@@ -165,7 +250,7 @@ export class Sound {
     if (!this.context) return;
     this.kettle(this.context.currentTime + 0.02, go ? 7 : 3, 0.2);
     if (go) this.kettle(this.context.currentTime + 0.02, 5, 0.16);
-    this.note = 0;
+    this.note = this.beats = 0;
   }
 
   finish(won: boolean) {

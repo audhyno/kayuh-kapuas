@@ -50,7 +50,6 @@ export function house(seed: number): THREE.BufferGeometry {
   for (const x of [-w / 2 + 0.1, 0.4, w / 2 - 0.1]) b.box(0.12, h - 0.5, 0.12, trim, { at: [x, floor + h / 2 - 0.2, d / 2 + 1.55] });
   b.box(w, 0.07, 0.07, trim, { at: [0, floor + 0.85, d / 2 + 1.6] });
   for (let i = 0; i <= 9; i++) if (i !== 4 && i !== 5) b.box(0.06, 0.8, 0.05, trim, { at: [-w / 2 + (i * w) / 9, floor + 0.45, d / 2 + 1.6] });
-  for (let i = 0; i < 5; i++) b.box(1, 0.08, 0.26, C.kayu, { at: [0, floor - 0.3 - i * 0.36, d / 2 + 1.85 + i * 0.26] });
   if (rnd() < 0.5) {
     // Laundry.
     for (let i = 0; i < 4; i++) b.box(0.5, 0.62, 0.02, pick([C.merah, C.putih, C.kuning, '#6fa6c9', '#d98aa0']), { at: [w / 2 + 0.7 + i * 0.6, floor + 0.9, d / 2 - 0.4], sway: 0.18 });
@@ -67,8 +66,10 @@ function gable(w: number, h: number): THREE.BufferGeometry {
   return g;
 }
 
-/** Row of town shops behind the waterfront. */
-export function shops(seed: number): THREE.BufferGeometry {
+export interface SignSpot { x: number; y: number; z: number; wide: number }
+
+/** Row of town shops behind the waterfront. `signs` receives the places for their names. */
+export function shops(seed: number, signs: SignSpot[] = []): THREE.BufferGeometry {
   const b = new Builder(seed);
   const rnd = random(seed * 17);
   let x = -13;
@@ -82,7 +83,8 @@ export function shops(seed: number): THREE.BufferGeometry {
     for (let y = 3.6; y < h - 1; y += 2.7) for (const o of [-0.26, 0.26]) b.box(w * 0.32, 1.35, 0.1, '#3f5558', { at: [x + w / 2 + o * w, y + 0.7, 4.52], glow: rnd() < 0.55 ? 1 : 0 });
     b.box(w - 0.5, 2.3, 0.1, ['#6b7f7c', '#8a5a3a', '#4f6f8a'][Math.floor(rnd() * 3)], { at: [x + w / 2, 1.25, 4.52] });
     b.box(w - 0.1, 0.1, 1.7, [C.seng, C.hijau, C.merah, C.biru][Math.floor(rnd() * 4)], { at: [x + w / 2, 2.95, 5.2], turn: [0.24, 0, 0] });
-    b.box(w * 0.7, 0.7, 0.14, [C.merah, C.kuning, C.biru, C.hijau][Math.floor(rnd() * 4)], { at: [x + w / 2, 3.55, 4.6], glow: 0.5 });
+    signs.push({ x: x + w / 2, y: 3.58, z: 4.69, wide: w * 0.92 });
+    b.box(w * 0.96, 0.78, 0.14, [C.merah, C.kuning, C.biru, C.hijau][Math.floor(rnd() * 4)], { at: [x + w / 2, 3.58, 4.6] });
     if (rnd() < 0.5) b.tube(0.6, 0.6, 1.1, '#e0862f', { at: [x + w / 2, h + 0.7, -1], sides: 10 });
     x += w;
   }
@@ -300,8 +302,8 @@ export function stall(b: Builder, at: [number, number, number], paint: string) {
 /** Tour boat with two decks, moored at the waterfront. */
 export function tourBoat(): THREE.BufferGeometry {
   const b = new Builder(6);
-  b.add(hullShape(13, 3.6, 1.4), C.hijau, { at: [0, 0.1, 0] });
-  b.box(12.4, 0.14, 3.7, C.kuning, { at: [-0.2, 1.42, 0] });
+  b.add(hullShape(13.1, 3.7, 1.4), C.hijau, { at: [0, 0.1, 0] });
+  b.box(9.6, 0.14, 3.7, C.kuning, { at: [-1.6, 1.42, 0] });
   for (const [y, w] of [[1.5, 11], [3.7, 10]] as const) {
     for (let x = -w / 2; x <= w / 2; x += 1.5) for (const z of [-1.55, 1.55]) b.box(0.1, 2.1, 0.1, C.putih, { at: [x - 0.4, y + 1.05, z] });
     b.box(w, 0.6, 0.07, C.putih, { at: [-0.4, y + 0.4, 1.6] });
@@ -312,26 +314,28 @@ export function tourBoat(): THREE.BufferGeometry {
   return b.build();
 }
 
-/** Boat hull along x, bow at +x. */
+/** Boat hull along x, bow at +x. Its sides stand upright at the water line, so nothing slips under them. */
 export function hullShape(length: number, width: number, high: number, blunt = 0): THREE.BufferGeometry {
-  const rows = 12;
+  const rows = 16;
   const points: [number, number, number][] = [];
   const faces: [number, number, number][] = [];
+  const ring = 6;
   for (let i = 0; i <= rows; i++) {
     const t = i / rows;
     const x = (t - 0.5) * length;
-    const w = (width / 2) * Math.max(blunt, Math.sin(Math.PI * Math.min(1, 0.32 + t * 0.68)) ** 0.62);
-    const y = high * (1 + 0.32 * Math.max(0, t - 0.6) ** 1.4 * 2.4);
-    points.push([x, y, w], [x, -0.5, w * 0.62], [x, -0.5, -w * 0.62], [x, y, -w]);
+    const bow = Math.max(0, (t - 0.66) / 0.34);
+    const stern = Math.max(0, (0.12 - t) / 0.12);
+    const w = (width / 2) * (1 - bow ** (1.7 + blunt * 2) * 0.93) * (1 - stern * 0.18);
+    const y = high * (1 + 0.3 * bow ** 1.6);
+    const line = w * (1 - bow * 0.22);
+    points.push([x, y, w], [x, 0.1, line], [x, -0.6, line * 0.7], [x, -0.6, -line * 0.7], [x, 0.1, -line], [x, y, -w]);
     if (!i) continue;
-    const b = i * 4;
-    const a = b - 4;
-    for (let k = 0; k < 3; k++) faces.push([a + k, a + k + 1, b + k + 1], [a + k, b + k + 1, b + k]);
-    faces.push([a, b, b + 3], [a, b + 3, a + 3]);
+    const b = i * ring;
+    const a = b - ring;
+    for (let k = 0; k < ring - 1; k++) faces.push([a + k, a + k + 1, b + k + 1], [a + k, b + k + 1, b + k]);
+    faces.push([a, b, b + 5], [a, b + 5, a + 5]);
   }
-  faces.push([0, 3, 2], [0, 2, 1]);
-  const e = rows * 4;
-  faces.push([e, e + 1, e + 2], [e, e + 2, e + 3]);
+  for (const [e, flip] of [[0, true], [rows * ring, false]] as const) for (let k = 1; k < ring - 1; k++) faces.push(flip ? [e, e + k + 1, e + k] : [e, e + k, e + k + 1]);
   return shapeOf(points, faces);
 }
 function shapeOf(points: [number, number, number][], faces: [number, number, number][]) {
@@ -371,12 +375,12 @@ export function ferry(): THREE.BufferGeometry {
 /** Cargo ship at Dwikora harbour, bow at +x. */
 export function cargoShip(): THREE.BufferGeometry {
   const b = new Builder(9);
-  b.add(hullShape(58, 10, 6.4, 0.4), '#9e2f2a', { at: [0, 0.2, 0] });
-  b.add(hullShape(58.3, 10.2, 3.2, 0.4), '#2b2f38', { at: [0, 3.5, 0] });
-  b.box(50, 0.3, 9.2, '#7b6a5a', { at: [-2, 6.7, 0] });
+  b.add(hullShape(57.2, 9.9, 3.4, 0.5), '#9e2f2a', { at: [0, 0.2, 0] });
+  b.add(hullShape(57.4, 10, 3.1, 0.5), '#2b2f38', { at: [0, 3.7, 0] });
+  b.box(42, 0.3, 9.4, '#7b6a5a', { at: [-6, 6.85, 0] });
   const boxes = ['#c7362a', '#2c6b8f', '#e0862f', '#2f8a5f', '#d8d2bd', '#8a3f5a', '#f2b632'];
   const rnd = random(12);
-  for (let x = -14; x <= 18; x += 6.3) for (const z of [-3, 0, 3]) {
+  for (let x = -14; x <= 12; x += 6.3) for (const z of [-3, 0, 3]) {
     const n = 1 + Math.floor(rnd() * 3);
     for (let i = 0; i < n; i++) crate(b, [x, 8.1 + i * 2.5, z], boxes[Math.floor(rnd() * boxes.length)]);
   }

@@ -54,10 +54,13 @@ body { -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user
 .ombak { fill: none; stroke: var(--kuning); stroke-width: 4.5; animation: hanyut 5s linear infinite; }
 @keyframes hanyut { to { transform: translateX(60px); } }
 
-.mulai { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr) minmax(220px, 0.8fr); gap: 14px clamp(20px, 3vw, 48px); align-items: center; }
+.mulai { display: grid; grid-template: 'cerita pilihan tombol' auto 'cerita pilihan simpanan' auto '. . tautan' auto / minmax(0, 1.5fr) minmax(290px, 1fr) minmax(230px, 0.85fr); gap: 0 clamp(20px, 3vw, 48px); align-items: center; }
 .ajakan { font-size: clamp(1.2rem, 1.75vw, 1.6rem); font-weight: 500; line-height: 1.16; text-wrap: balance; }
 .ajakan strong { font-weight: 750; }
 
+.cerita { grid-area: cerita; }
+.pilihan { grid-area: pilihan; display: grid; gap: 8px; }
+.mulai .utama { grid-area: tombol; }
 .tingkat { border: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); box-shadow: inset 0 0 0 2.5px var(--tinta); }
 .tingkat legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .tingkat label { position: relative; cursor: pointer; }
@@ -68,6 +71,21 @@ body { -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user
 .tingkat input:focus-visible + span { outline: 3px solid var(--merah); outline-offset: 3px; }
 .tingkat label:hover input:not(:checked) + span { background: var(--terang); }
 
+/* Coats of paint for the sampan. The locked ones show how many oranges they cost. */
+.corak { border: 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); }
+.corak legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.corak label { position: relative; cursor: pointer; }
+.corak input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.corak span { display: grid; place-items: center; align-content: center; gap: 1px; min-height: 48px; font-weight: 650; font-size: 1rem; line-height: 1; }
+.corak svg { width: 44px; height: 24px; stroke: var(--tinta); stroke-width: 2; stroke-linejoin: round; }
+.corak input:checked + span { background: var(--tinta); }
+.corak input:checked + span svg { stroke: var(--terang); }
+.corak input:focus-visible + span { outline: 3px solid var(--merah); outline-offset: 2px; }
+.corak label:has(:enabled:not(:checked)):hover span { background: var(--terang); }
+.corak label:has(:disabled) { cursor: default; }
+.corak input:disabled + span svg { opacity: 0.5; height: 19px; }
+.simpanan { grid-area: simpanan; align-self: start; padding-top: 9px; font-size: 1.0625rem; font-weight: 500; line-height: 1.2; text-wrap: balance; }
+
 button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--merah); outline-offset: 3px; }
 .utama { min-height: 58px; padding: 6px 24px 2px; background: var(--merah); color: var(--gading); font-weight: 700; font-size: 1.45rem; transition: background 0.15s, translate 0.15s; }
@@ -77,7 +95,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .kedua { min-height: 48px; padding: 4px 18px 0; box-shadow: inset 0 0 0 2.5px var(--tinta); font-weight: 600; }
 .kedua:hover { background: var(--terang); }
 .cara { font-size: 1.0625rem; font-weight: 500; line-height: 1.25; }
-.tautan { grid-column: -2; justify-self: start; padding: 8px 0; text-decoration: underline; text-underline-offset: 4px; font-weight: 600; }
+.tautan { grid-area: tautan; justify-self: start; padding: 8px 0; text-decoration: underline; text-underline-offset: 4px; font-weight: 600; }
 
 .hasil { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(300px, 370px); gap: 14px clamp(24px, 3.2vw, 64px); align-items: end; }
 .lanjutan { display: grid; gap: 16px; }
@@ -103,6 +121,12 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .posisi.naik strong { animation: loncat 0.45s; }
 @keyframes loncat { 40% { transform: translateY(-5px) scale(1.24); } }
 .posisi span { font-weight: 600; }
+.jeruk { display: flex; align-items: center; gap: 5px; margin-left: 8px; }
+.jeruk svg { width: 21px; height: 21px; translate: 0 -2px; }
+.jeruk circle { fill: #e8641b; }
+.jeruk path { fill: var(--hijau); }
+.jeruk b { font-size: 1.5rem; font-weight: 750; letter-spacing: -0.02em; min-width: 1.15em; }
+.jeruk.baru { animation: loncat 0.3s; }
 .waktu { right: 0; gap: 6px; padding-right: calc(env(safe-area-inset-right) + 58px); padding-left: 18px; }
 .waktu strong { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; min-width: 4.1ch; }
 .waktu .bulat { pointer-events: auto; }
@@ -141,6 +165,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .hitung { position: absolute; inset: 25% 0 auto; text-align: center; font-weight: 850; font-size: clamp(6rem, 26vmin, 15rem); line-height: 1; letter-spacing: -0.05em; color: var(--kuning); -webkit-text-stroke: 0.09em var(--tinta); paint-order: stroke fill; }
 .hitung.baru { animation: dentum 0.85s both; }
 @keyframes dentum { 0% { transform: scale(1.5); opacity: 0; } 18% { transform: none; opacity: 1; } 70% { opacity: 1; } 100% { opacity: 0; transform: scale(0.94); } }
+.seru { position: absolute; inset: 27% 0 auto; text-align: center; font-weight: 850; font-size: clamp(2.3rem, 8.4vmin, 5rem); line-height: 1; letter-spacing: -0.035em; color: var(--kuning); -webkit-text-stroke: 0.13em var(--tinta); paint-order: stroke fill; rotate: -3deg; opacity: 0; }
+.seru.baru { animation: seru 1.15s both; }
+@keyframes seru { 0% { transform: scale(0.6); opacity: 0; } 14% { transform: scale(1.1); opacity: 1; } 24% { transform: none; } 74% { transform: none; opacity: 1; } 100% { transform: translateY(-22px); opacity: 0; } }
 .petunjuk { position: absolute; left: 50%; top: 108px; translate: -50% 0; width: max-content; max-width: min(88vw, 560px); text-wrap: balance; padding: 10px 18px 6px; background: var(--gading); font-weight: 600; font-size: 1.2rem; line-height: 1.18; text-align: center; opacity: 0; transition: opacity 0.35s; }
 .petunjuk.ada { opacity: 1; }
 
@@ -160,9 +187,22 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .sisi span.pas { color: var(--kuning); }
 @keyframes kata { 0% { transform: translateY(10px); opacity: 0; } 20% { transform: none; opacity: 1; } 65% { opacity: 1; } 100% { opacity: 0; } }
 
+/* The middle button spends energy on a burst of speed. */
+.gas { pointer-events: auto; touch-action: none; display: grid; justify-items: center; gap: 7px; padding: 10px 12px 7px; background: rgb(15 58 49 / 0.72); color: var(--gading); transition: background 0.15s, color 0.15s; }
+.tenaga { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; width: 100%; height: 11px; }
+.tenaga i { background: linear-gradient(var(--jeruk, #ff9a2e) 0 0) no-repeat 0 / calc(var(--isi, 0) * 100%) 100% rgb(255 243 210 / 0.24); }
+.ajak { font-weight: 750; font-size: 1.125rem; line-height: 1; opacity: 0.55; }
+.gas.siap { background: var(--merah); }
+.gas.siap .ajak { opacity: 1; }
+.gas.siap .tenaga i { --jeruk: var(--terang); }
+.gas.melaju { background: var(--kuning); color: var(--tinta); }
+.gas.melaju .ajak { opacity: 1; }
+.gas.melaju .tenaga i { --jeruk: var(--tinta); background-color: rgb(15 58 49 / 0.25); }
+.gas.melaju .irama svg.nyala { fill: var(--tinta); }
+.gas:active { scale: 0.95; }
 /* Rhythm is shown as the gills of the corak insang weave: they open from the middle outwards. */
-.irama { display: flex; align-items: center; gap: 3px; padding: 11px 12px; background: rgb(15 58 49 / 0.72); }
-.irama svg { width: 14px; height: 38px; fill: rgb(255 243 210 / 0.24); transition: fill 0.18s; }
+.irama { display: flex; align-items: center; gap: 3px; }
+.irama svg { width: 14px; height: 32px; fill: rgb(255 243 210 / 0.24); transition: fill 0.18s; }
 .irama svg.nyala { fill: var(--kuning); }
 .irama.penuh svg.nyala { fill: var(--terang); }
 
@@ -178,8 +218,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 
 @media (max-width: 760px) {
   .papan { gap: 18px; }
-  .mulai { grid-template-columns: minmax(0, 1fr); }
-  .tautan { grid-column: auto; }
+  .mulai { grid-template: 'cerita' 'pilihan' 'simpanan' 'tombol' 'tautan' / minmax(0, 1fr); gap: 12px; }
+  .simpanan { padding: 0; }
   .cerita { gap: 8px; }
   .ajakan { font-size: 1.22rem; }
   .hasil { grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -192,6 +232,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   .tab { min-height: 52px; }
   .posisi strong { font-size: 2.5rem; }
   .waktu strong { font-size: 1.5rem; }
+  .posisi { padding-left: calc(env(safe-area-inset-left) + 14px); padding-right: 10px; }
+  .jeruk { margin-left: 2px; }
+  .jeruk b { font-size: 1.35rem; }
   .waktu { padding-left: 12px; }
   .lintang { top: calc(env(safe-area-inset-top) + 52px); width: 100%; padding: 11px 20px 0; min-height: 0; }
   .lintang strong { font-size: 1.8rem; }
@@ -199,12 +242,18 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   .petunjuk { top: calc(env(safe-area-inset-top) + 136px); }
 }
 
+@media (max-width: 385px) {
+  .dari { display: none; }
+}
+
 /* Thumbs reach the corners, so the paddles go there. */
 @media (pointer: coarse) {
   .dayung { justify-content: space-between; padding: 0 calc(env(safe-area-inset-right) + 22px) 0 calc(env(safe-area-inset-left) + 22px); gap: 8px; }
   .sisi { width: 104px; height: 104px; }
-  .irama { padding: 9px; gap: 2px; }
-  .irama svg { width: 10px; height: 30px; }
+  .gas { padding: 11px 13px 9px; min-width: 118px; }
+  .irama { gap: 2px; }
+  .irama svg { width: 9px; height: 26px; }
+  .ajak { font-size: 1.3rem; }
   [data-layar='balap'] .tanda { left: 50%; translate: -50% 0; padding: 5px 12px calc(env(safe-area-inset-bottom) + 4px); }
 }
 
@@ -212,10 +261,12 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 @media (orientation: landscape) and (max-height: 560px) {
   .papan { inset: 0 auto 0 0; width: min(52vw, 460px); align-content: center; gap: 14px; overflow-y: auto; }
   .merek { grid-template-columns: 470fr 566fr; column-gap: 3.6%; }
-  .mulai { grid-template-columns: minmax(0, 1fr); }
-  .tautan { grid-column: auto; }
+  .mulai { grid-template: 'cerita' 'pilihan' 'simpanan' 'tombol' 'tautan' / minmax(0, 1fr); gap: 12px; }
+  .simpanan { padding: 0; }
   [data-layar='balap'] .papan { transform: translateX(-105%); }
   .ajakan { font-size: 1.1rem; }
+  /* The race itself explains the controls. */
+  .cara { display: none; }
   .mulai { gap: 10px; }
   .utama { min-height: 50px; font-size: 1.3rem; }
   .hasil { grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -232,6 +283,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ombak, .hud, .tanda, .posisi.naik strong { animation: none; }
+  .ombak, .hud, .tanda, .posisi.naik strong, .jeruk.baru { animation: none; }
+  .seru.baru { animation: kata 1.15s both; }
   .bingkai, .papan, .suara, .tempat { transition-duration: 0.01s; }
 }

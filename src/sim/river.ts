@@ -38,6 +38,7 @@ export interface Place {
  * the others are estimates from the map, and the finish is always exactly on the equator.
  */
 export const PLACES: Place[] = [
+  { id: 'caping', name: 'Kampung Caping', at: 84, side: -1, lat: -0.0402 },
   { id: 'jembatan', name: 'Jembatan Kapuas I', at: 150, side: 0, lat: -0.0378 },
   { id: 'keraton', name: 'Keraton Kadriyah', at: 372, side: 1, lat: -0.0282 },
   { id: 'masjid', name: 'Masjid Jami’ Sultan Syarif Abdurrahman', at: 462, side: 1, lat: -0.02677 },
@@ -74,14 +75,41 @@ export interface Slice {
   right: number;
 }
 
+const width = (s: number) => 25 + 3 * Math.sin(s * 0.011 + 1) - 3 * bump(230, 420, 50, s) + 4 * bump(560, 760, 60, s) + 3 * bump(1120, 1500, 60, s);
+
+/**
+ * The parit: Pontianak is a town of canals, and this one cuts the inside of the last bend.
+ * It runs behind an island, which starts where the left bank has moved far enough away.
+ */
+export const PARIT = { from: 1003, to: 1112, wide: 9.5 };
+const spread = (s: number) => 26 * bump(1030, 1085, 46, s);
+
 function widths(s: number) {
-  const base = 25 + 3 * Math.sin(s * 0.011 + 1) - 3 * bump(230, 420, 50, s) + 4 * bump(560, 760, 60, s) + 3 * bump(1120, 1500, 60, s);
+  const base = width(s);
   return {
-    left: base + 5 * bump(790, 960, 40, s),
+    // Room for ships in the harbour.
+    left: base + 12 * bump(800, 950, 40, s) + spread(s),
     // The mouth of the Landak river opens the right bank.
-    right: base + 120 * bump(545, 612, 34, s),
+    right: base + 120 * bump(548, 612, 36, s),
   };
 }
+
+/** Both shores of the island, in metres to the left of the middle of the river. Null where there is none. */
+export function island(s: number): { inner: number; outer: number } | null {
+  const w = spread(s);
+  if (w < 8) return null;
+  const base = width(s);
+  return { inner: base + 0.5, outer: base + w - PARIT.wide };
+}
+
+/** Is this spot in the canal behind the island? */
+export function inParit(s: number, d: number): boolean {
+  const i = island(s);
+  return !!i && i.outer > i.inner && -d > (i.inner + i.outer) / 2;
+}
+
+/** Middle of the canal, in metres to the right of the middle of the river. */
+export const paritMiddle = (s: number) => -(width(s) + spread(s) - PARIT.wide / 2);
 
 const COUNT = Math.round((BEFORE + LENGTH + AFTER) / STEP) + 1;
 const table: Slice[] = [];
@@ -155,9 +183,95 @@ export const STREAM_WIDTH = 6.5;
 
 /** Speed of the water along the river. */
 export function current(s: number, d: number): number {
+  // The tide runs through the canal, slower than the stream outside.
+  if (inParit(s, d)) return 2.4;
   const o = (d - thalweg(s)) / STREAM_WIDTH;
   return 0.7 + 2.5 * Math.exp(-o * o);
 }
 
 /** Sideways push where the Landak joins, towards the left bank. */
 export const crossCurrent = (s: number) => -1.5 * bump(556, 616, 26, s);
+
+/** What stands on a bank. */
+export type Zone = 'hutan' | 'kampung' | 'kota' | 'taman' | 'dermaga' | 'keraton' | 'feri' | 'muara' | 'tugu';
+
+export function zone(s: number, side: -1 | 1): Zone {
+  if (side > 0) {
+    if (s < 46) return 'hutan';
+    if (s < 338) return 'kampung';
+    if (s < 406) return 'keraton';
+    if (s < 432) return 'kampung';
+    if (s < 496) return 'keraton';
+    if (s < 654) return 'muara';
+    if (s < 686) return 'kampung';
+    if (s < 714) return 'feri';
+    if (s < 850) return 'kampung';
+    if (s < 1136) return s % 170 < 95 ? 'kampung' : 'hutan';
+    return s < 1238 ? 'tugu' : 'hutan';
+  }
+  if (s < 52) return 'hutan';
+  if (s < 404) return 'kampung';
+  if (s < 612) return 'taman';
+  if (s < 686) return 'kota';
+  if (s < 714) return 'feri';
+  if (s < 778) return 'kota';
+  if (s < 984) return 'dermaga';
+  if (s < 1018) return 'hutan';
+  if (s < 1100) return 'kampung';
+  if (s < 1140) return 'hutan';
+  return s % 150 < 70 ? 'kampung' : 'hutan';
+}
+
+/** What a boat touches at the edge: a boardwalk on piles, a wall, or mud. */
+export function front(s: number, side: -1 | 1): 'gertak' | 'dinding' | 'lumpur' {
+  const z = zone(s, side);
+  return z === 'kampung' || z === 'kota' ? 'gertak' : z === 'hutan' || z === 'muara' ? 'lumpur' : 'dinding';
+}
+
+export interface Contact {
+  /** Direction in which the boat is pushed. */
+  nx: number;
+  nz: number;
+  depth: number;
+  /** Speed of the thing that was touched. */
+  vx?: number;
+  vz?: number;
+}
+
+/** How deep a circle reaches into the land, if it does. Measured square to the shore, also where the banks run at an angle. */
+export function shore(x: number, z: number, guess: number, radius: number): Contact | null {
+  const p = locate(x, z, guess);
+  const c = slice(p.s);
+  // Open water: nothing to measure.
+  if (c.right - p.d > 9 && c.left + p.d > 9 && !(p.s > PARIT.from - 14 && p.s < PARIT.to + 14)) return null;
+  const a = slice(p.s - 1);
+  const b = slice(p.s + 1);
+  const m = Math.max(0.3, 1 - c.k * p.d);
+  let depth = 0;
+  let along = 0;
+  let across = 0;
+  const test = (room: number, slope: number, way: number) => {
+    const g = Math.hypot(slope / m, 1);
+    return { over: radius - room / g, along: slope / m / g, across: way / g };
+  };
+  const use = (t: ReturnType<typeof test>) => {
+    if (t.over <= depth) return;
+    depth = t.over;
+    along = t.along;
+    across = t.across;
+  };
+  use(test(c.right - p.d, (b.right - a.right) / 2, -1));
+  use(test(p.d + c.left, (b.left - a.left) / 2, 1));
+  const here = island(p.s);
+  if (here && here.outer - here.inner > -2 * radius) {
+    const back = island(p.s - 1) ?? here;
+    const next = island(p.s + 1) ?? here;
+    const river = test(here.inner + p.d, (next.inner - back.inner) / 2, 1);
+    const canal = test(-p.d - here.outer, -(next.outer - back.outer) / 2, -1);
+    if (river.over > 0 && canal.over > 0) use(river.over < canal.over ? river : canal);
+  }
+  if (!depth) return null;
+  const sh = Math.sin(c.h);
+  const ch = Math.cos(c.h);
+  return { nx: along * sh + across * ch, nz: -along * ch + across * sh, depth };
+}
