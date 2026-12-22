@@ -174,17 +174,15 @@ function people(s: number): number {
 
 /* ---------- Loop ---------- */
 
-let slow = 0;
-let frames = 0;
+let frames: number[] = [];
 
 /** Lowers the picture quality step by step when the device cannot keep up. */
 function watchSpeed(ms: number) {
-  if (ms > 250) return;
-  slow += ms;
-  if (++frames < 75) return;
-  const mean = slow / frames;
-  slow = frames = 0;
-  if (mean > 21.5 && stage.faster()) frames = -40;
+  if (ms > 250 || frames.push(ms) < 75) return;
+  // A few long frames are the browser preparing something, not a slow device.
+  const steady = frames.sort((a, b) => a - b).slice(0, 69);
+  frames = [];
+  if (steady.reduce((a, b) => a + b) / steady.length > 21.5) stage.faster();
 }
 
 function loop(now: number) {
