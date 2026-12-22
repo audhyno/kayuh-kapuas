@@ -124,6 +124,16 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .suara .gelombang, .suara .bisu { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .suara[aria-pressed='true'] .bisu, .suara[aria-pressed='false'] .gelombang { display: none; }
 [data-layar='balap'] .suara { top: calc(env(safe-area-inset-top) + 9px); right: calc(env(safe-area-inset-right) + 6px); }
+
+/* The maker's mark: a corner of the picture on the poster, a tab on the bottom edge while racing. */
+.tanda { position: fixed; top: calc(var(--tepi) + 6px + env(safe-area-inset-top)); left: calc(var(--kiri) + 6px); display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 13px 0 11px; background: var(--kuning); color: var(--tinta); font-weight: 650; font-size: 1.0625rem; line-height: 1; text-decoration: none; animation: tampil 0.6s 0.4s both; }
+.tanda svg { width: 20px; height: 20px; fill: currentColor; }
+.tanda span { padding-top: 0.2em; }
+.tanda:hover { background: var(--terang); }
+/* A stray tap must not open another page in the middle of a race. */
+[data-layar='balap'] .tanda { top: auto; bottom: 0; left: 0; height: auto; padding: 7px 14px calc(env(safe-area-inset-bottom) + 6px) calc(env(safe-area-inset-left) + 14px); font-size: 1rem; pointer-events: none; animation-name: masuk; }
+[data-layar='balap'] .tanda svg { width: 17px; height: 17px; }
+@keyframes tampil { from { opacity: 0; } }
 .waktu #jeda-tombol { margin-right: -6px; }
 
 .tempat { position: absolute; left: 0; top: 92px; max-width: min(78vw, 420px); padding: 11px 20px 7px calc(env(safe-area-inset-left) + 18px); background: var(--tinta); color: var(--gading); font-weight: 600; font-size: 1.3rem; line-height: 1.12; transform: translateX(-102%); transition: transform 0.55s var(--gerak); }
@@ -195,6 +205,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   .sisi { width: 104px; height: 104px; }
   .irama { padding: 9px; gap: 2px; }
   .irama svg { width: 10px; height: 30px; }
+  [data-layar='balap'] .tanda { left: 50%; translate: -50% 0; padding: 5px 12px calc(env(safe-area-inset-bottom) + 4px); }
 }
 
 /* A phone on its side: poster text on the left, picture on the right. */
@@ -221,6 +232,6 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ombak, .hud, .posisi.naik strong { animation: none; }
+  .ombak, .hud, .tanda, .posisi.naik strong { animation: none; }
   .bingkai, .papan, .suara, .tempat { transition-duration: 0.01s; }
 }

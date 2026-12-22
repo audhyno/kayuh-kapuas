@@ -57,8 +57,18 @@ export async function makePoster(picture: HTMLCanvasElement, lines: { title: str
   g.fillText(clock(lines.time), w - edge, y + 84);
   g.textAlign = 'left';
   g.letterSpacing = '0px';
-  g.font = font(34, 550);
+  g.font = font(30, 550);
   g.fillText(lines.note, edge, y + 142);
+
+  // The maker's mark, bottom right.
+  const mark = document.querySelector<HTMLElement>('.tanda')!;
+  const maker = mark.textContent!.trim();
+  g.font = font(32, 700);
+  const left = w - edge - g.measureText(maker).width;
+  g.fillText(maker, left, y + 142);
+  g.translate(left - 42, y + 113);
+  g.scale(2, 2);
+  g.fill(new Path2D(mark.querySelector('path')!.getAttribute('d')!));
   return new Promise((done) => c.toBlob(done, 'image/jpeg', 0.92));
 }
 
