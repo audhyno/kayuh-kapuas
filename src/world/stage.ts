@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Boat } from '../sim/boat.ts';
+import type { FestKey } from '../sim/events.ts';
 import { follow, type Run } from '../sim/ghost.ts';
 import { clamp, ease, lerp, smooth, wrap } from '../sim/math.ts';
 import { gap, locateObstacle, span, type Obstacle, type Pose as Place } from '../sim/obstacles.ts';
@@ -26,6 +27,11 @@ const QUALITY = [
   { ratio: 0.8, shadow: 0, mirror: 0 },
 ];
 
+/** Somebody's way to race against, and how that boat looks. */
+export interface Shadow {
+  run: Run;
+  look?: Look;
+}
 export type View = 'poster' | 'balap' | 'finish' | 'garasi';
 const SPARKS = [['#ff5a3c', '#ffb02e'], ['#ffd876', '#fff3d2'], ['#5fe0b0', '#c8ff9a'], ['#ff8fd0', '#ffd3ec'], ['#7fb4ff', '#dce8ff']];
 
@@ -57,7 +63,9 @@ export class Stage {
   private readonly boats: Sampan[] = [];
   private readonly looks: string[] = [];
   private readonly shade = new THREE.Group();
-  private ghost: { boat: Sampan; run: Run; pose: Pose } | null = null;
+  private ghosts: { boat: Sampan; run: Run; pose: Pose; name: THREE.Sprite | null }[] = [];
+  private fest: FestKey | null = null;
+  private nextShot = 0;
   private readonly names: (THREE.Sprite | null)[] = [];
   private readonly treats = new Treats();
   private mine: Look = look(TEAMS[0]);
@@ -80,7 +88,7 @@ export class Stage {
   /** Direction from which the garage shows the boat, moved by a finger. */
   turn = 0;
   /** Fireworks still to come: when, and how far along the river. */
-  private readonly rockets: { at: number; s: number; d: number; up: number }[] = [];
+  private readonly rockets: { at: number; s: number; d: number; up: number; size?: number }[] = [];
   private squibs = false;
   /** 1 while the title poster is shown, 0 during the race. */
   private still = 1;
@@ -221,8 +229,10 @@ export class Stage {
     this.lamps.resize(this.height * ratio, this.fov);
   }
 
-  /** `crew`: looks of the other boats, in the order of the race. */
-  setRace(race: Race, rival: Run | null, crew: Look[] = []) {
+  /** `crew`: looks of the other boats, in the order of the race. `fest`: what is celebrated along the banks. */
+  setRace(race: Race, shadows: Shadow[] = [], crew: Look[] = [], fest: FestKey | null = null) {
+    this.fest = fest;
+    this.nextShot = 0;
     this.load(race.setup.course, race.setup.weather);
     this.race = race;
     race.boats.forEach((_, i) => this.man(i, i ? (crew[i - 1] ?? look(TEAMS[i % TEAMS.length], { kind: 0 })) : this.mine));
@@ -255,16 +265,22 @@ export class Stage {
       });
       this.walls = race.obstacles.filter((o) => !o.soft && o.kind !== 'kayu' && o.kind !== 'tambat');
     }
-    if (this.ghost) {
-      this.scene.remove(this.ghost.boat.group);
-      this.ghost.boat.dispose();
+    for (const g of this.ghosts) {
+      this.scene.remove(g.boat.group);
+      g.boat.dispose();
+      if (!g.name) continue;
+      this.scene.remove(g.name);
+      g.name.material.map?.dispose();
+      g.name.material.dispose();
     }
-    this.ghost = null;
-    if (rival) {
-      const boat = new Sampan(look(TEAMS[0]), 0, true);
-      this.scene.add(boat.group);
-      this.ghost = { boat, run: rival, pose: { ...copy(race.player) } };
-    }
+    // Weak phones get fewer of them.
+    this.ghosts = shadows.slice(0, this.quality > 2 ? 3 : 6).map(({ run, look: l }, i) => {
+      const boat = new Sampan(l ?? look(TEAMS[0]), i, true);
+      const name = plate({ ...(l ?? TEAMS[0]), name: run.name, hull: '#fff3d2', trim: '#0f3a31' });
+      name.visible = false;
+      this.scene.add(boat.group, name);
+      return { boat, run, pose: { ...copy(race.player) }, name };
+    });
   }
 
   /** Moves the middle of the picture, for when a panel covers part of it. In parts of the screen, right and up. */
@@ -304,8 +320,9 @@ export class Stage {
     if (this.race) this.before = this.race.boats.map(copy);
   }
 
-  get ghostAt(): number | null {
-    return this.ghost ? this.ghost.pose.s : null;
+  /** How far the ghosts have come. */
+  get ghostsAt(): number[] {
+    return this.ghosts.map((g) => g.pose.s);
   }
 
   handle(events: Event[]) {
@@ -382,20 +399,23 @@ export class Stage {
       const v = 3 + i * 1.05;
       this.bits.add('asap', p, [to.x * v + (Math.random() - 0.5) * 3.4, 0.7 + Math.random() * 2, to.z * v + (Math.random() - 0.5) * 3.4], 2.6 + Math.random() * 2, 0.5, 2.1 + Math.random() * 2);
     }
-    this.shake = Math.max(this.shake, 0.34);
+    // Those far away only rumble.
+    this.shake = Math.max(this.shake, 0.34 * smooth(120, 20, p.distanceTo(this.eye)));
     this.onBlast(p.distanceTo(this.eye));
   }
 
   /** One rocket opens over the river. */
   private burst(p: THREE.Vector3, size: number, colors: readonly string[]) {
-    const count = Math.round(24 + 48 * size);
+    const count = Math.round(24 + 48 * Math.min(1.25, size));
+    // Big ones hang in the air a little longer.
+    const long = Math.max(1, size);
     for (let i = 0; i < count; i++) {
       // Evenly over a ball.
       const y = 1 - (2 * (i + 0.5)) / count;
       const a = i * 2.39996;
       const r = Math.sqrt(1 - y * y);
       const v = (13 + Math.random() * 3) * size;
-      this.bits.add('bunga', p, [Math.cos(a) * r * v, y * v + 1, Math.sin(a) * r * v], 1.5 + Math.random() * 0.8, 1.5 * size + 0.1, 0.3 * size + 0.05, colors[i % colors.length]);
+      this.bits.add('bunga', p, [Math.cos(a) * r * v, y * v + 1, Math.sin(a) * r * v], (1.5 + Math.random() * 0.8) * long, 1.5 * size + 0.1, 0.3 * size * long + 0.05, colors[i % colors.length]);
     }
     this.bits.add('api', p, [0, 0, 0], 0.25, 4 * size, 11 * size);
   }
@@ -503,9 +523,10 @@ export class Stage {
       this.rockets.splice(i, 1);
       const p = at(r.s, r.d);
       TMP.set(p.x, r.up, p.z);
-      this.burst(TMP, r.up < 12 ? 0.22 : 1, SPARKS[Math.floor(Math.random() * SPARKS.length)]);
+      this.burst(TMP, r.size ?? (r.up < 12 ? 0.22 : 1), SPARKS[Math.floor(Math.random() * SPARKS.length)]);
       this.onBurst(r.up < 12);
     }
+    if (this.fest && this.view === 'balap' && race.phase === 'jalan') this.celebrate(me);
     let swell = 0;
     for (const t of this.things) {
       const s = t.o.s + t.o.speed * clock;
@@ -531,8 +552,7 @@ export class Stage {
     }
     this.boats[0].swell = lerp(this.boats[0].swell, this.calm ? 0 : swell, ease(2, dt));
 
-    if (this.ghost) {
-      const g = this.ghost;
+    for (const g of this.ghosts) {
       const f = follow(g.run, Math.max(0, clock));
       const f2 = follow(g.run, Math.max(0, clock) + 0.25);
       const p = at(f.s, f.d);
@@ -540,8 +560,15 @@ export class Stage {
       const speed = Math.hypot(q.x - p.x, q.z - p.z) * 4;
       const beat = this.time % 1.12;
       Object.assign(g.pose, { x: p.x, z: p.z, s: f.s, d: f.d, h: speed > 0.5 ? Math.atan2(q.x - p.x, -(q.z - p.z)) : p.h, u: speed, since: beat % 0.56, last: beat < 0.56 ? 1 : -1, hold: 0, held: 0, dazed: 0, r: 0, gas: 0 });
-      g.boat.group.visible = !shown && race.phase !== 'hitung';
-      g.boat.update(g.pose, this.time, dt);
+      const far = Math.hypot(p.x - this.eye.x, p.z - this.eye.z);
+      g.boat.group.visible = !shown && race.phase !== 'hitung' && far < 260;
+      if (g.boat.group.visible) g.boat.update(g.pose, this.time, dt);
+      if (!g.name) continue;
+      g.name.visible = this.view === 'balap' && race.phase === 'jalan' && far > 9 && far < 80;
+      g.name.position.set(p.x, 2.45 + far * 0.012, p.z);
+      const size = 0.85 + far * 0.02;
+      g.name.scale.set(2.3 * size, 0.575 * size, 1);
+      g.name.material.opacity = 0.85 * smooth(9, 13, far) * smooth(80, 60, far);
     }
 
     for (let i = this.smoke.length - 1; i >= 0; i--) {
@@ -560,6 +587,46 @@ export class Stage {
     this.sky.position.copy(this.camera.position);
     this.water.reflect(this.renderer, this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** What the people on the banks set off during a feast. */
+  private celebrate(me: Pose) {
+    if (this.time < this.nextShot || LENGTH - me.s < 30) return;
+    const any = Math.random;
+    const side = any() < 0.5 ? -1 : 1;
+    if (this.fest === 'akhir-tahun') {
+      // Small salvos, near enough to fill the sky over the river and its reflection.
+      this.nextShot = this.time + 1.5 + any() * 1.3;
+      const s = me.s + 85 + any() * 45;
+      for (let i = 0; i < 4; i++) this.rockets.push({ at: this.time + i * 0.42 + any() * 0.2, s: s + i * 10, d: side * (i - 1.5) * (9 + any() * 5) + (any() - 0.5) * 6, up: 15 + any() * 8, size: 1.25 + any() * 0.55 });
+    } else if (this.fest === 'cap-go-meh') {
+      // A string of firecrackers goes off, one after the other.
+      this.nextShot = this.time + 2.4 + any() * 1.6;
+      const s = me.s + 24 + any() * 16;
+      const edge = side < 0 ? -slice(s).left : slice(s).right;
+      for (let i = 0; i < 12; i++) this.rockets.push({ at: this.time + i * 0.11, s: s + i * 0.9, d: edge - side * 1.2, up: 5.8 - i * 0.32, size: 0.3 });
+    } else if (this.fest === 'meriam-karbit') {
+      // Kampungs on both banks answer each other.
+      this.nextShot = this.time + 1.7 + any() * 1.5;
+      const s = me.s + 26 + any() * 30;
+      for (const [way, wait] of [[side, 0], [-side, 0.55 + any() * 0.4]] as const) {
+        const e = slice(s);
+        const from = at(s, way < 0 ? -e.left - 1.4 : e.right + 1.4);
+        const to = at(s, 0);
+        const p = new THREE.Vector3(from.x, 2.1, from.z);
+        this.smoke.push({ p, at: this.time + wait, toward: new THREE.Vector3(to.x - from.x, 0, to.z - from.z).normalize() });
+      }
+    } else {
+      // Daylight: paper from the crowd instead of fire.
+      this.nextShot = this.time + 4 + any() * 3;
+      const s = me.s + 26;
+      const edge = side < 0 ? -slice(s).left : slice(s).right;
+      for (let i = 0; i < 34; i++) {
+        const p = at(s + any() * 10, edge - side * any() * 5);
+        TMP.set(p.x, 5 + any() * 3, p.z);
+        this.bits.add('kertas', TMP, [(any() - 0.5) * 4, 1 + any() * 3, (any() - 0.5) * 4], 3.5 + any() * 2, 0.2, 0.2, [PAINT.kuning, PAINT.merah, PAINT.putih, PAINT.hijau][i % 4]);
+      }
+    }
   }
 
   /** Draws fewer plants the farther away they stand, and the slower the device is. */

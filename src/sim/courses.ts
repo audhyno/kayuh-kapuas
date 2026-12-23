@@ -320,4 +320,7 @@ export const WEATHERS = [
   { id: 'pagi', name: 'Pagi berkabut', flow: 1, gust: 0 },
   { id: 'hujan', name: 'Hujan', flow: 1.35, gust: 0.75 },
   { id: 'malam', name: 'Malam', flow: 1, gust: 0 },
+  { id: 'terik', name: 'Terik', flow: 1, gust: 0 },
 ] as const;
+/** Kinds of weather that anybody can choose. The last one belongs to the day without shadows. */
+export const COMMON = 4;

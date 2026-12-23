@@ -1,4 +1,5 @@
-import { dayOf } from './sim/boards.ts';
+import { isKampung } from './league.ts';
+import { dayOf, isGroup } from './sim/boards.ts';
 import { KINDS } from './sim/boat.ts';
 import { cleanName } from './sim/ghost.ts';
 import type { Entry } from '../server/scores.ts';
@@ -35,12 +36,21 @@ export interface Saved extends Progress {
   queue: Entry[];
   /** Things that were explained already. */
   taught: string[];
+  /** District for the league, -1 while none is chosen, and the last week whose cup was handed out. */
+  kampung: number;
+  cupWeek: string;
+  /** Groups that this player belongs to. */
+  groups: { code: string; name: string }[];
+  /** Twelve letters under which a copy lies on the server; empty without one. */
+  code: string;
+  /** When something was last won, bought or changed. */
+  at: number;
 }
 
 const newSecret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_');
 
 function start(): Saved {
-  return { v: 2, ...fresh(), name: '', course: 0, level: 0, weather: [0, 1, 3], sound: true, music: true, buzz: true, quality: 'otomatis', assist: false, best: {}, look: [0, 0, 0, 0], coats: [0], hats: [0], trails: [0], daily: { day: '', best: 0 }, secret: newSecret(), queue: [], taught: [] };
+  return { v: 2, ...fresh(), name: '', course: 0, level: 0, weather: [0, 1, 3], sound: true, music: true, buzz: true, quality: 'otomatis', assist: false, best: {}, look: [0, 0, 0, 0], coats: [0], hats: [0], trails: [0], daily: { day: '', best: 0 }, secret: newSecret(), queue: [], taught: [], kampung: -1, cupWeek: '', groups: [], code: '', at: 0 };
 }
 
 /** Price of the first six coats in the first version. */
@@ -64,7 +74,7 @@ export function read(raw: any): Saved {
     if (whole(raw.livery) && s.coats.includes(raw.livery)) s.look[0] = raw.livery;
     return s;
   }
-  for (const k of ['xp', 'wallet', 'oranges', 'races', 'wins', 'skies', 'days', 'online', 'onlineWins', 'near'] as const) if (whole(raw[k])) s[k] = raw[k];
+  for (const k of ['xp', 'wallet', 'oranges', 'races', 'wins', 'skies', 'days', 'online', 'onlineWins', 'near', 'duos', 'groupRaces', 'cups', 'at'] as const) if (whole(raw[k])) s[k] = raw[k];
   if (whole(raw.course, 3)) s.course = raw.course;
   for (const k of ['music', 'buzz', 'assist'] as const) if (typeof raw[k] === 'boolean') s[k] = raw[k];
   if (['otomatis', 'bagus', 'ringan'].includes(raw.quality)) s.quality = raw.quality;
@@ -74,6 +84,11 @@ export function read(raw: any): Saved {
   if (raw.stars && typeof raw.stars === 'object') for (const [k, n] of Object.entries(raw.stars)) if (/^[klp][1-6]$/.test(k) && whole(n, 8)) s.stars[k] = n;
   if (Array.isArray(raw.medals)) s.medals = [...new Set(raw.medals.filter((m: unknown) => typeof m === 'string'))] as string[];
   if (Array.isArray(raw.taught)) s.taught = raw.taught.filter((m: unknown) => typeof m === 'string');
+  if (raw.fests && typeof raw.fests === 'object') for (const [k, n] of Object.entries(raw.fests)) if (/^[a-z-]{4,30}-\d{4}$/.test(k) && whole(n, 1e6)) s.fests[k] = n;
+  if (isKampung(raw.kampung)) s.kampung = raw.kampung;
+  if (typeof raw.cupWeek === 'string') s.cupWeek = raw.cupWeek.slice(0, 10);
+  if (typeof raw.code === 'string' && isCode(raw.code)) s.code = raw.code;
+  if (Array.isArray(raw.groups)) s.groups = raw.groups.filter((g: any) => g && isGroup(String(g.code)) && typeof g.name === 'string').map((g: any) => ({ code: g.code, name: cleanName(g.name, 26) })).slice(0, 12);
   s.coats = places(raw.coats, LIVERIES.length);
   s.hats = places(raw.hats, HATS.length);
   s.trails = places(raw.trails, TRAILS.length);
@@ -89,6 +104,54 @@ export function read(raw: any): Saved {
   return s;
 }
 
+/** Letters of a code: none that look like another one. */
+const LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ';
+export const isCode = (text: string) => /^[A-HJ-NPR-Z]{12}$/.test(text);
+export const newCode = () => [...crypto.getRandomValues(new Uint32Array(12))].map((n) => LETTERS[n % LETTERS.length]).join('');
+/** "ABCDEFGHJKLM" as "ABCD-EFGH-JKLM", which is easier to copy by hand. */
+export const showCode = (code: string) => code.match(/.{4}/g)!.join('-');
+
+const both = (a: number[], b: number[]) => [...new Set([...a, ...b])].sort((x, y) => x - y);
+
+/**
+ * Brings two saves together, and nothing that was won gets lost. `here` is this phone, `there` the copy.
+ * When both come from the same player the newer one knows how many oranges are left; otherwise the richer one wins.
+ * The leaderboards know the player of the copy, so that one goes on.
+ */
+export function merge(here: Saved, there: Saved): Saved {
+  const same = here.secret === there.secret;
+  const [old, now] = same && here.at > there.at ? [there, here] : [here, there];
+  const out: Saved = structuredClone(now);
+  out.secret = there.secret;
+  out.name = now.name || old.name;
+  if (!same) out.wallet = Math.max(old.wallet, now.wallet);
+  for (const k of ['xp', 'oranges', 'races', 'wins', 'days', 'online', 'onlineWins', 'near', 'duos', 'groupRaces', 'cups', 'at'] as const) out[k] = Math.max(old[k], now[k]);
+  out.skies |= old.skies;
+  out.won = now.won.map((w, i) => w | old.won[i]);
+  for (const [k, t] of Object.entries(old.best)) out.best[k] = Math.min(t, out.best[k] ?? t);
+  for (const [k, n] of Object.entries(old.stars)) out.stars[k] = n | (out.stars[k] ?? 0);
+  for (const [k, n] of Object.entries(old.fests)) out.fests[k] = Math.max(n, out.fests[k] ?? 0);
+  out.medals = [...new Set([...now.medals, ...old.medals])];
+  out.taught = [...new Set([...now.taught, ...old.taught])];
+  out.coats = both(now.coats, old.coats);
+  out.hats = both(now.hats, old.hats);
+  out.trails = both(now.trails, old.trails);
+  if (out.kampung < 0) out.kampung = old.kampung;
+  if (old.cupWeek > out.cupWeek) out.cupWeek = old.cupWeek;
+  out.groups = [...now.groups, ...old.groups.filter((g) => !now.groups.some((x) => x.code === g.code))].slice(0, 12);
+  if (old.missions.day === out.missions.day) {
+    out.missions.done = out.missions.done.map((n, i) => Math.max(n, old.missions.done[i]));
+    out.missions.paid = out.missions.paid.map((x, i) => x || old.missions.paid[i]);
+  }
+  if (old.daily.day === out.daily.day && old.daily.best) out.daily.best = Math.min(old.daily.best, out.daily.best || Infinity);
+  // Times that wait on this phone still have to be sent, and its picture and sound stay as they are.
+  out.queue = here.queue;
+  for (const k of ['sound', 'music', 'buzz', 'assist'] as const) out[k] = here[k];
+  out.quality = here.quality;
+  out.code = there.code;
+  return out;
+}
+
 let raw: unknown = null;
 try {
   raw = JSON.parse(localStorage.getItem(KEY) ?? 'null');
@@ -99,8 +162,16 @@ try {
 /** Settings and progress in this browser. Works without storage too, it just forgets. */
 export const saved: Saved = read(raw);
 
-export function save(change: Partial<Saved> = {}) {
+/** Called after every change, so that the copy on the server can follow. */
+let follow: () => void = () => {};
+export const watch = (call: () => void) => (follow = call);
+
+export function save(change: Partial<Saved> = {}, news = true) {
   Object.assign(saved, change);
+  if (news) {
+    saved.at = Date.now();
+    follow();
+  }
   try {
     localStorage.setItem(KEY, JSON.stringify(saved));
   } catch {
@@ -108,7 +179,7 @@ export function save(change: Partial<Saved> = {}) {
   }
 }
 // The secret has to be the same next time.
-save();
+save({}, false);
 
 /** Best time of today's race, 0 when there is none yet. */
 export const bestToday = () => (saved.daily.day === dayOf(Date.now()) ? saved.daily.best : 0);

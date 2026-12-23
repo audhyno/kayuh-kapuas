@@ -9,6 +9,9 @@ const all = routes({ transaction, listen });
 export const score = all['/api/skor'];
 export const list = all['/api/papan'];
 export const ghost = all['/api/bayangan'];
+export const league = all['/api/liga'];
+export const group = all['/api/grup'];
+export const save = all['/api/simpan'];
 
 export function sockets() {
   const server = http.createServer((_, res) => {

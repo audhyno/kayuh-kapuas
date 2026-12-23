@@ -1,12 +1,17 @@
 import type { App, Outcome } from '../app.ts';
-import { fill, h, icon, toast } from '../dom.ts';
+import { fill, h, icon } from '../dom.ts';
+import { DAY_MOST, KAMPUNG } from '../league.ts';
 import { courseBoard } from '../sim/boards.ts';
+import { FEST_RACES } from '../sim/events.ts';
 import { KINDS } from '../sim/boat.ts';
 import { BOAT_LEVEL, type Gain } from '../progress.ts';
 import { saved } from '../store.ts';
+import { LIVERIES, festCoat } from '../world/sampan.ts';
 import { clock, gap } from '../text.ts';
+import { boatIcon } from './garage.ts';
 import { goals, nextTrip, show, stars, tripPlan } from './journey.ts';
-import { showBoard } from './champions.ts';
+import { DAY, FEST, LEAGUE, showBoard } from './champions.ts';
+import { raceGroup } from './group.ts';
 
 export function result(app: App, box: HTMLElement, o: Outcome) {
   const { plan, report: r, gain: g, run } = o;
@@ -14,10 +19,16 @@ export function result(app: App, box: HTMLElement, o: Outcome) {
   const alone = r.boats < 2;
   const notes: string[] = [];
   if (plan?.ghost) notes.push(run.time < plan.ghost.time ? `Kamu ${gap(plan.ghost.time - run.time)} detik lebih cepat dari ${plan.ghost.name}.` : `${plan.ghost.name} masih unggul ${gap(run.time - plan.ghost.time)} detik.`);
+  if (plan?.shadows?.length) {
+    const beaten = plan.shadows.filter((s) => run.time < s.run.time).length;
+    notes.push(beaten ? `Kamu lebih cepat dari ${beaten} dari ${plan.shadows.length} bayangan temanmu.` : 'Semua bayangan temanmu masih di depan.');
+  }
   if (o.record && o.before) notes.push(`Rekor baru, ${gap(o.before - run.time)} detik lebih cepat.`);
   else if (o.before) notes.push(`Rekormu ${clock(o.before)}.`);
   notes.push(`${r.clean}% kayuhanmu pas.`);
   const next = trip ? nextTrip(trip) : null;
+  // The ghosts of a group change with every race, so they are fetched again.
+  const again = () => (plan?.group ? void raceGroup(app, plan.group) : plan && app.start(plan));
 
   fill(box,
     h('div.juduk', null, h('h2', { id: 'hasil-judul', tabindex: '-1' }, alone ? 'Sampai!' : r.rank === 1 ? 'Juara 1' : `Posisi ${r.rank}`), h('p.catatan', { id: 'hasil-waktu' }, clock(run.time))),
@@ -27,16 +38,38 @@ export function result(app: App, box: HTMLElement, o: Outcome) {
     next && g.stars && saved.stars[trip!.id] ? h('button.utama', { type: 'button', id: 'lagi', onclick: () => {
       show(next);
       app.start(tripPlan(next));
-    } }, `Lanjut: ${next.title}`) : h('button.utama', { type: 'button', id: 'lagi', onclick: () => plan && app.start(plan) }, 'Balapan lagi'),
+    } }, `Lanjut: ${next.title}`) : h('button.utama', { type: 'button', id: 'lagi', onclick: again }, 'Balapan lagi'),
+    plan?.fest ? feast(o) : null,
+    home(app, o),
     gains(g),
     h('div.aksi', null,
       next && g.stars ? h('button.kedua', { type: 'button', onclick: () => plan && app.start(plan) }, 'Ulangi') : null,
-      h('button.kedua', { type: 'button', id: 'ganti', onclick: () => app.go(trip ? 'jelajah' : 'balap') }, trip ? 'Peta Jelajah' : 'Ganti rute'),
+      h('button.kedua', { type: 'button', id: 'ganti', onclick: () => app.go(trip ? 'jelajah' : plan?.group ? 'bareng' : 'balap') }, trip ? 'Peta Jelajah' : plan?.group ? 'Papan grup' : 'Ganti rute'),
       h('button.kedua', { type: 'button', id: 'poster', onclick: app.poster }, 'Simpan poster'),
-      trip || r.mode === 'hari' ? null : h('button.kedua', { type: 'button', id: 'tantang', onclick: async () => {
-        const text = await app.challenge(run);
-        if (text) toast(text);
-      } }, 'Tantang teman')));
+      trip || !['bebas', 'lawan'].includes(r.mode) ? null : h('button.kedua', { type: 'button', id: 'tantang', onclick: () => void app.challenge(run) }, 'Tantang teman')),
+    // Every now and then, for those whose progress would be lost with this browser.
+    saved.races % 10 === 5 && !saved.code ? h('button.tautan', { type: 'button', onclick: app.settings }, 'Progresmu cuma ada di browser ini. Simpan pakai kode') : null);
+}
+
+/** How far the coat of the feast is. */
+function feast(o: Outcome) {
+  const f = o.plan!.fest!;
+  const coat = festCoat(f.key);
+  const n = saved.fests[f.id] ?? 0;
+  if (o.prize < 0 && saved.coats.includes(coat)) return null;
+  return h('div.hadiah-acara', null, boatIcon(coat), h('p', null, o.prize >= 0 ? h('b', null, `Corak ${LIVERIES[coat].name} jadi milikmu. `) : null, o.prize >= 0 ? 'Pasang di tab Sampan.' : `${n} dari ${FEST_RACES} balapan buat dapat corak ${LIVERIES[coat].name}.`));
+}
+
+/** What the race did for the own kampung. */
+function home(app: App, o: Outcome) {
+  const go = () => {
+    showBoard(LEAGUE);
+    app.go('juara');
+  };
+  if (saved.kampung < 0) return o.counts && !o.asks ? h('button.kedua', { type: 'button', onclick: go }, 'Pilih kampung, balapanmu jadi poin Liga') : null;
+  if (!o.league) return null;
+  const name = KAMPUNG[o.league.k].name;
+  return h('button.setoran', { type: 'button', onclick: go }, h('b', null, o.league.added ? `+${o.league.added} poin` : 'Sudah penuh'), h('span', null, o.league.added ? `buat ${name}` : `Kamu sudah menyumbang ${DAY_MOST} poin hari ini`));
 }
 
 /** What the race brought: experience, oranges, medals, missions and boats. */
@@ -65,10 +98,10 @@ function standings(app: App, o: Outcome) {
   } }, 'Pasang waktumu di papan juara');
   if (!o.places) return o.why ? h('p.kecil', null, o.why) : !o.counts ? null : h('p.peringkat.tunggu', { role: 'status' }, 'Server menghitung waktumu');
   const p = o.places.find((x) => x.board !== courseBoard(o.report.course)) ?? o.places[0];
+  const kind = p.board[0];
   const all = o.places.find((x) => x.board === courseBoard(o.report.course));
-  const day = p.board.startsWith('h:');
-  return h('button.peringkat', { type: 'button', onclick: () => open(day ? -1 : o.report.course) },
+  return h('button.peringkat', { type: 'button', onclick: () => (kind === 'g' ? app.go('bareng') : open(kind === 'h' ? DAY : kind === 'e' ? FEST : o.report.course)) },
     h('b', null, `#${p.rank}`),
-    h('span', null, `${day ? 'hari ini' : 'minggu ini'} dari ${p.total.toLocaleString('id')} orang${all ? `, #${all.rank} sepanjang masa` : ''}. `, p.next ? `Kejar ${p.next.name}, beda ${gap(p.next.by)} detik.` : 'Kamu yang tercepat.'),
+    h('span', null, `${kind === 'h' ? 'hari ini' : kind === 'e' ? 'di acara ini' : kind === 'g' ? `di ${o.plan?.group?.name ?? 'grup'}` : 'minggu ini'} dari ${p.total.toLocaleString('id')} orang${all ? `, #${all.rank} sepanjang masa` : ''}. `, p.next ? `Kejar ${p.next.name}, beda ${gap(p.next.by)} detik.` : 'Kamu yang tercepat.'),
     icon('panah'));
 }

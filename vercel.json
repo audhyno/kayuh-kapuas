@@ -3,7 +3,10 @@
   "framework": "vite",
   "regions": ["sin1"],
   "functions": { "api/ws.js": { "maxDuration": 300 } },
-  "rewrites": [{ "source": "/:kode([a-zA-Z]{4})", "destination": "/" }],
+  "rewrites": [
+    { "source": "/:kode([a-zA-Z]{4})", "destination": "/" },
+    { "source": "/g/:kode([a-zA-Z]{5})", "destination": "/" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

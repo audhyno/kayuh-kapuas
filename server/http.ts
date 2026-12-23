@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Store } from './db.ts';
-import { Refusal, board, ghost, submit } from './scores.ts';
+import { group, makeGroup } from './groups.ts';
+import { league } from './league.ts';
+import { keepsake } from './saves.ts';
+import { Refusal, board, ghost, ghosts, submit } from './scores.ts';
 
 type Handler = (req: IncomingMessage & { body?: unknown }, res: ServerResponse) => Promise<void>;
 
@@ -20,7 +23,7 @@ async function body(req: IncomingMessage & { body?: unknown }): Promise<any> {
 
 export const address = (req: IncomingMessage) => String(req.headers['x-real-ip'] || req.socket?.remoteAddress || 'local');
 
-const handler = (method: string, answer: (req: IncomingMessage, url: URL) => Promise<{ data: unknown; cache?: string }>): Handler => async (req, res) => {
+const handler = (methods: string, answer: (req: IncomingMessage, url: URL) => Promise<{ data: unknown; cache?: string }>): Handler => async (req, res) => {
   const send = (status: number, data: unknown, cache = 'no-store') => {
     res.statusCode = status;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -28,7 +31,7 @@ const handler = (method: string, answer: (req: IncomingMessage, url: URL) => Pro
     res.end(JSON.stringify(data));
   };
   try {
-    if (req.method !== method) throw new Refusal('Cara ini tidak didukung.', 405);
+    if (!methods.includes(req.method ?? '?')) throw new Refusal('Cara ini tidak didukung.', 405);
     const { data, cache } = await answer(req, new URL(req.url ?? '/', 'http://x'));
     send(200, data, cache);
   } catch (e) {
@@ -45,5 +48,20 @@ export const routes = (store: Store): Record<string, Handler> => ({
     // The list is the same for everyone, so the network may keep it for a moment. Somebody's own place is not.
     return { data: await board(store, url.searchParams.get('p') ?? '', me), cache: me ? 'private, max-age=5' : 'public, max-age=0, s-maxage=10, stale-while-revalidate=60' };
   }),
-  '/api/bayangan': handler('GET', async (_, url) => ({ data: await ghost(store, url.searchParams.get('p') ?? '', url.searchParams.get('id') ?? ''), cache: 'public, max-age=0, s-maxage=60' })),
+  '/api/bayangan': handler('GET', async (_, url) => {
+    const p = url.searchParams.get('p') ?? '';
+    const id = url.searchParams.get('id');
+    if (id) return { data: await ghost(store, p, id), cache: 'public, max-age=0, s-maxage=60' };
+    return { data: await ghosts(store, p, url.searchParams.get('me'), 6) };
+  }),
+  '/api/liga': handler('GET', async (_, url) => {
+    const me = url.searchParams.get('me');
+    const k = url.searchParams.get('k');
+    return { data: await league(store, me, k === null ? null : Number(k)), cache: me ? 'private, max-age=5' : 'public, max-age=0, s-maxage=20, stale-while-revalidate=60' };
+  }),
+  '/api/grup': handler('GET POST', async (req, url) => {
+    if (req.method === 'POST') return { data: await makeGroup(store, await body(req), address(req)) };
+    return { data: await group(store, url.searchParams.get('k') ?? '') };
+  }),
+  '/api/simpan': handler('POST', async (req) => ({ data: await keepsake(store, await body(req), address(req)) })),
 });

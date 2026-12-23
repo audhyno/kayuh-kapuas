@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
 import { WebSocket } from 'ws';
-import { courseBoard, daily, dailyBoard, dayOf, untilTomorrow, weekOf } from '../src/sim/boards.ts';
+import { CUP, DAY_MOST, KAMPUNG, racePoints } from '../src/league.ts';
+import { courseBoard, daily, dailyBoard, dayOf, groupBoard, groupRace, isBoard, untilTomorrow, weekOf } from '../src/sim/boards.ts';
+import { FESTS, festBoard, festById, festOf, festRace, festsOf, nextFest, type FestKey } from '../src/sim/events.ts';
 import { decodeRun } from '../src/sim/ghost.ts';
 import { encodeLog } from '../src/sim/replay.ts';
 import { Race } from '../src/sim/race.ts';
@@ -15,6 +17,8 @@ const { routes } = await import('../server/http.ts');
 const { attach } = await import('../server/socket.ts');
 const { publicName } = await import('../server/names.ts');
 const rooms = await import('../server/room.ts');
+const { submit } = await import('../server/scores.ts');
+const { league } = await import('../server/league.ts');
 
 const store = await memory();
 /** Two servers with one database, as on Vercel when it starts a second one. */
@@ -40,8 +44,8 @@ after(async () => {
   await store.db.close();
 });
 
-const post = async (data: unknown) => {
-  const r = await fetch(`http://127.0.0.1:${ports[0]}/api/skor`, { method: 'POST', body: JSON.stringify(data) });
+const post = async (data: unknown, path = 'skor') => {
+  const r = await fetch(`http://127.0.0.1:${ports[0]}/api/${path}`, { method: 'POST', body: JSON.stringify(data) });
   return { status: r.status, data: (await r.json()) as any };
 };
 const get = async (path: string) => {
@@ -111,6 +115,105 @@ test('broken, outdated and invented entries are refused', async () => {
 test('names on the list stay friendly', () => {
   for (const bad of ['kontol', 'K0NT0L', 'k o n t o l', 'anjing', 'fuuuck', 'www.judi.com', '']) assert.equal(publicName(bad), 'Pendayung', bad);
   for (const good of ['Budi', 'Bang Long', 'Siti Aisyah', 'Dayang', 'Asun', '小明', 'Pengayuh']) assert.equal(publicName(good), good);
+});
+
+/* ---------- League, groups, feasts and saves ---------- */
+
+test('races bring points to a kampung, once each, and not without end', async () => {
+  const now = Date.now();
+  const race = (seed: number, level = 1) => run(new Race({ course: 2, weather: 3, level, seed }), { loose: 0.1 });
+  const first = race(11);
+  const rank = first.finish.filter((t) => t && t < first.finish[0]).length + 1;
+  const a = await submit(store, entry(first, 21, { kampung: 5 }), 'uji', now);
+  assert.deepEqual(a.league, { k: 5, added: racePoints(1, rank), today: racePoints(1, rank), week: racePoints(1, rank) });
+  assert.equal((await submit(store, entry(first, 21, { kampung: 5 }), 'uji', now)).league, null, 'the same strokes counted twice');
+  assert.equal((await submit(store, entry(race(12), 22), 'uji', now)).league, null, 'points without a kampung');
+  // Moving house in the middle of the week does not take the points along.
+  const b = await submit(store, entry(race(13), 21, { kampung: 2 }), 'uji', now);
+  assert.equal(b.league!.k, 5);
+  let day = b.league!.today;
+  for (let seed = 14; day < DAY_MOST; seed++) {
+    const l = (await submit(store, entry(race(seed, 2), 21, { kampung: 5 }), 'uji', now)).league!;
+    assert.equal(l.today, day + l.added);
+    day = l.today;
+  }
+  assert.equal(day, DAY_MOST);
+  assert.equal((await submit(store, entry(race(60), 21, { kampung: 5 }), 'uji', now)).league!.added, 0);
+  await submit(store, entry(race(61), 23, { kampung: 0 }), 'uji', now);
+  const l = await league(store, null, null, now);
+  assert.deepEqual(l.teams.map((t) => [t.k, t.people]), [[5, 1], [0, 1]]);
+  assert.equal(l.teams[0].points, DAY_MOST);
+  assert.deepEqual([l.top[0].name, l.me, l.last], ['Pemain 21', null, null]);
+  // A week later the winner is known, and everything starts again.
+  const next = await league(store, l.top[0].id, 0, now + 7 * 864e5);
+  assert.deepEqual([next.teams, next.me, next.last], [[], null, { week: weekOf(now), k: 5, points: DAY_MOST, mine: { k: 5, points: DAY_MOST } }]);
+  assert.equal((await get('liga?k=5')).data.top.length, 1);
+  assert.ok(CUP > 0 && KAMPUNG.length === 7);
+});
+
+test('a group has its own race every week, with the ghosts of its people', async () => {
+  const made = await post({ name: '  Alumni SMA 3  ' }, 'grup');
+  assert.equal(made.status, 200, JSON.stringify(made.data));
+  const { code } = made.data;
+  assert.match(code, /^[A-Z]{5}$/);
+  for (const bad of ['', 'x', 'grup kontol', 'www.judi.com']) assert.equal((await post({ name: bad }, 'grup')).status, 400, bad);
+  assert.deepEqual((await get(`grup?k=${code.toLowerCase()}`)).data, { code, name: 'Alumni SMA 3', last: null });
+  assert.equal((await get('grup?k=QQQQQ')).status, 404);
+
+  const week = weekOf(Date.now());
+  assert.ok(isBoard(groupBoard(code, week)));
+  assert.notDeepEqual(groupRace(code, week), groupRace(code, weekOf(Date.now() + 7 * 864e5)));
+  const times: number[] = [];
+  for (let n = 31; n < 39; n++) {
+    const r = await post(entry(run(new Race(groupRace(code, week)), { loose: 0.05 + (n - 31) * 0.04, seed: n }), n, { group: code, week }));
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    times.push(r.data.time);
+  }
+  const list = (await get(`papan?p=${groupBoard(code, week)}`)).data;
+  assert.equal(list.total, 8);
+  const mine = list.lines[4];
+  const ghosts = (await get(`bayangan?p=${groupBoard(code, week)}&me=${mine.id}`)).data.list;
+  assert.equal(ghosts.length, 6);
+  assert.ok(ghosts.every((g: any) => g.id !== mine.id && decodeRun(g.run)));
+  assert.equal((await get(`bayangan?p=${groupBoard(code, week)}`)).data.list.length, 6);
+  const race = run(new Race(groupRace(code, week)));
+  assert.equal((await post(entry(race, 31, { group: 'ZZZZZ', week }))).status, 400);
+  assert.equal((await post(entry(race, 31, { group: code, week: '2026-01-05' }))).status, 400);
+  assert.equal((await post(entry(run(new Race({ ...groupRace(code, week), level: 0 })), 31, { group: code, week }))).status, 400);
+  await store.transaction((q) => q('update skor set papan = $2 where papan = $1', [groupBoard(code, week), groupBoard(code, weekOf(Date.now() - 7 * 864e5))]));
+  assert.deepEqual((await get(`grup?k=${code}`)).data.last, { name: list.lines[0].name, time: Math.min(...times), total: 8 });
+});
+
+test('feasts come at the right days, one at a time, and only count while they last', async () => {
+  const at = (day: string) => festOf(Date.parse(`${day}T05:00:00Z`))?.id ?? null;
+  assert.deepEqual(['2026-12-22', '2026-12-23', '2027-01-03', '2027-01-04', '2027-02-20', '2027-03-10', '2027-03-21', '2027-09-22', '2027-10-23'].map(at), [null, 'akhir-tahun-2026', 'akhir-tahun-2026', null, 'cap-go-meh-2027', 'meriam-karbit-2027', 'kulminasi-2027', 'kulminasi-dua-2027', 'hari-jadi-2027']);
+  for (let year = 2026; year < 2036; year++) {
+    const list = festsOf(year);
+    list.forEach((f, i) => {
+      assert.ok(f.from <= f.to && (!i || list[i - 1].to < f.from), `${f.id} overlaps`);
+      assert.equal(festById(f.id)?.from, f.from);
+      assert.ok(isBoard(festBoard(f.id)));
+    });
+  }
+  for (const key of Object.keys(FESTS) as FestKey[]) assert.ok(nextFest(key, Date.parse('2026-12-23T05:00:00Z')), key);
+  const f = festById('cap-go-meh-2027')!;
+  const race = run(new Race(festRace(f)), { loose: 0.1 });
+  const good = await submit(store, entry(race, 41, { fest: f.id }), 'uji', Date.parse('2027-02-20T05:00:00Z'));
+  assert.equal(good.places[0].board, 'e:cap-go-meh-2027');
+  await assert.rejects(submit(store, entry(race, 41, { fest: f.id }), 'uji', Date.parse('2027-02-25T05:00:00Z')), /sudah selesai/);
+  await assert.rejects(submit(store, entry(race, 41, { fest: 'x-2027' }), 'uji', Date.parse('2027-02-20T05:00:00Z')), /sudah selesai/);
+});
+
+test('progress travels to another phone with a code, and can be taken back', async () => {
+  const code = 'ABCDEFGHJKLM';
+  assert.equal((await post({ code }, 'simpan')).status, 404);
+  assert.equal((await post({ code, data: { v: 2, xp: 500 } }, 'simpan')).status, 200);
+  assert.deepEqual((await post({ code: 'abcd-efgh-jklm' }, 'simpan')).data.data, { v: 2, xp: 500 });
+  for (const bad of [{ code: 'ABC' }, { code, data: 'x' }, { code, data: { v: 1 } }, { code, data: { v: 2, x: 'x'.repeat(40000) } }]) assert.equal((await post(bad, 'simpan')).status, 400);
+  const rows = await store.transaction((q) => q('select kunci from simpan'));
+  assert.ok(rows.length === 1 && !rows[0].kunci.includes(code), 'the code itself is written down');
+  assert.equal((await post({ code, data: null }, 'simpan')).status, 200);
+  assert.equal((await post({ code }, 'simpan')).status, 404);
 });
 
 /* ---------- Rooms ---------- */
@@ -219,7 +322,7 @@ test('quick match brings strangers together', async () => {
 test('a race ends by itself, and points go to the first', () => {
   const now = Date.now();
   const r = rooms.makeRoom('ABCD', false);
-  const person = (id: string) => ({ id, secret: 's', name: id, look: [0, 0, 0, 0], points: 0, wins: 0, link: 'x', gone: null as number | null });
+  const person = (id: string) => ({ id, secret: 's', name: id, look: [0, 0, 0, 0], points: 0, wins: 0, link: 'x', gone: null as number | null, pid: '', kampung: -1 });
   for (const id of ['a', 'b', 'c']) rooms.join(r, person(id), now);
   assert.ok(rooms.begin(r, now));
   rooms.ready(r, 'a', 1, now);
@@ -249,10 +352,69 @@ test('a race ends by itself, and points go to the first', () => {
   assert.equal(r.members.length, 2);
 });
 
+test('whoever does not make it in time still gets something', () => {
+  const now = Date.now();
+  const r = rooms.makeRoom('ABCD', false);
+  for (const id of ['a', 'b', 'c', 'd']) rooms.join(r, { id, secret: 's', name: id, look: [0, 0, 0, 0], points: 0, wins: 0, link: 'x', gone: null, pid: id === 'd' ? '' : `p${id}`, kampung: 3 }, now);
+  rooms.begin(r, now);
+  for (const id of ['a', 'b', 'c', 'd']) rooms.ready(r, id, 1, now);
+  const at = r.heat!.startAt! + 100e3;
+  rooms.arrive(r, 'a', 1, 0, 99, at);
+  rooms.arrive(r, 'a', 1, 4, 100, at);
+  r.heat!.way = [0, 700, 900, 20, 0];
+  rooms.advance(r, rooms.due(r)! + 1);
+  assert.equal(r.stage, 'hasil');
+  assert.deepEqual(r.heat!.gain, [10, 3, 3, 0, 8]);
+  assert.deepEqual(rooms.earnings(r).map((e) => [e.m.id, e.points]), [['a', 20], ['b', 13], ['c', 13]]);
+});
+
+test('two people share a boat, and one can finish alone', () => {
+  const now = Date.now();
+  const r = rooms.makeRoom('ABCD', false, true);
+  for (const id of ['ani', 'budi', 'citra']) rooms.join(r, { id, secret: 's', name: `${id} x`, look: [0, 0, 0, 0], points: 0, wins: 0, link: 'x', gone: null, pid: '', kampung: -1 }, now);
+  rooms.begin(r, now);
+  const h = r.heat!;
+  assert.deepEqual(h.seats.slice(0, 3).map((s) => [s.id, s.mate, s.name]), [['ani', 'budi', 'ani & budi'], ['citra', null, 'citra x'], [null, null, 'Arwana']]);
+  assert.equal(h.seats.length, 5);
+  for (const id of ['ani', 'budi']) rooms.ready(r, id, 1, now);
+  assert.equal(r.stage, 'muat', 'the third one is still loading');
+  rooms.ready(r, 'citra', 1, now);
+  const at = h.startAt! + 100e3;
+  assert.equal(rooms.arrive(r, 'budi', 1, 0, 99, at), false, 'only the captain speaks for the boat');
+  r.members[0].gone = at;
+  assert.ok(rooms.arrive(r, 'budi', 1, 0, 99, at), 'the captain is gone');
+  rooms.arrive(r, 'citra', 1, 1, 100, at);
+  rooms.advance(r, rooms.due(r)! + 1);
+  assert.deepEqual(r.members.map((m) => [m.points, m.wins]), [[10, 1], [10, 1], [8, 0]]);
+  const left = r.heat!.seats[0].left;
+  r.members[0].gone = null;
+  rooms.begin(r, at + 60e3);
+  assert.notEqual(r.heat!.seats[0].left, left);
+});
+
+test('strokes of two people in one boat reach each other across servers', async () => {
+  const a = new Player(ports[0], { t: 'make', duo: true, name: 'Ani' });
+  await a.until((p) => !!p.id);
+  const b = new Player(ports[1], { t: 'join', code: a.room.code, name: 'Budi' });
+  await a.until((p) => p.room.mates.length === 2, 'two people');
+  a.send({ t: 'go' });
+  await b.until((p) => p.room?.stage === 'muat', 'loading');
+  const { no, seats } = b.room.heat!;
+  assert.deepEqual([seats[0].id, seats[0].mate], [a.id, b.id]);
+  b.send({ t: 'beat', no, k: 2, w: 1.25 });
+  await a.until((p) => p.got.some((m) => m.t === 'beat' && m.k === 2 && m.w === 1.25), 'a stroke');
+  a.send({ t: 'beat', no, k: 9, w: 1 });
+  a.send({ t: 'beat', no, k: 1, w: 1.8 });
+  await b.until((p) => p.got.some((m) => m.t === 'beat'), 'an answer');
+  assert.deepEqual(b.got.filter((m) => m.t === 'beat').map((m) => m.k), [1]);
+  a.s.close();
+  b.s.close();
+});
+
 test('an open room goes on to the next river without anybody pressing anything', () => {
   let now = Date.now();
   const r = rooms.makeRoom('ABCD', true);
-  rooms.join(r, { id: 'a', secret: 's', name: 'a', look: [0, 0, 0, 1], points: 0, wins: 0, link: 'x', gone: null }, now);
+  rooms.join(r, { id: 'a', secret: 's', name: 'a', look: [0, 0, 0, 1], points: 0, wins: 0, link: 'x', gone: null, pid: '', kampung: -1 }, now);
   const seen = new Set<number>();
   for (let i = 0; i < 3; i++) {
     now = rooms.due(r)! + 1;

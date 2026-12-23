@@ -35,7 +35,7 @@ export class Hud {
   }
 
   /** `crew`: looks of the other boats. */
-  show(race: Race, ghost: boolean, crew: Look[]) {
+  show(race: Race, ghosts: string[], crew: Look[]) {
     this.root.hidden = false;
     this.seen.clear();
     const rail = $('mistar');
@@ -54,9 +54,10 @@ export class Hud {
       if (i) m.title = crew[i - 1].name;
       return m;
     });
-    if (ghost) {
+    for (const name of ghosts) {
       const m = document.createElement('b');
       m.className = 'bayangan';
+      m.title = name;
       this.marks.push(m);
     }
     rail.append(...this.marks);
@@ -66,11 +67,20 @@ export class Hud {
     this.hint('');
   }
 
+  /** Two people in the boat: whose side is which. Without names both sides are the player's. */
+  share(side: Side | 0, mate = '') {
+    this.root.classList.toggle('berdua', !!side);
+    for (const s of [-1, 1] as const) {
+      this.sides[s].classList.toggle('bukan', !!side && s !== side);
+      this.sides[s].dataset.siapa = side ? (s === side ? 'kamu' : mate) : '';
+    }
+  }
+
   hide() {
     this.root.hidden = true;
   }
 
-  update(race: Race, ghostAt: number | null) {
+  update(race: Race, ghostsAt: number[]) {
     const me = race.player;
     // On the way to the equator the latitude counts down to zero; elsewhere the metres do.
     const [text, half] = course.id === 'kapuas' ? latitudeText(Math.min(latitude(me.s), 0)) : [`${Math.max(0, Math.ceil((LENGTH - me.s) / 5) * 5)} m`, `lagi ke ${course.goal}`];
@@ -82,7 +92,7 @@ export class Hud {
     const width = this.changed('lebar', innerWidth) ? $('mistar').clientWidth : Number(this.seen.get('mistar'));
     this.seen.set('mistar', width);
     this.marks.forEach((m, i) => {
-      const s = i < race.boats.length ? race.boats[i].s : (ghostAt ?? 0);
+      const s = i < race.boats.length ? race.boats[i].s : (ghostsAt[i - race.boats.length] ?? 0);
       const x = Math.round((Math.min(1, Math.max(0, s / LENGTH)) * width) * 2) / 2;
       if (this.changed(`b${i}`, x)) m.style.transform = `translateX(${x}px)`;
     });

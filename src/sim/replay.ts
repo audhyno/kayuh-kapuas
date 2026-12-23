@@ -69,7 +69,7 @@ export function checkSetup(raw: Partial<Setup> | null | undefined): Setup | null
   const { course, weather, level, seed, layout, kind, rivals } = raw;
   if (!whole(course, 0, COURSES.length - 1) || !whole(weather, 0, WEATHERS.length - 1) || !whole(level, 0, LEVELS.length - 1)) return null;
   if (!whole(seed, 0, 1e9) || !whole(layout, 0, 1e9) || !whole(kind, 0, KINDS.length - 1) || !whole(rivals, 0, 7)) return null;
-  return { course, weather, level, seed, layout, kind, rivals, boost: 1, assist: false, seats: null };
+  return { course, weather, level, seed, layout, kind, rivals, boost: 1, assist: false, seats: null, duo: 0 };
 }
 
 /** Plays a tape to the finish. Null when it never gets there. */

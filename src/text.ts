@@ -7,6 +7,12 @@ export function clock(hundredths: number, digits: 1 | 2 = 2): string {
   return `${m}:${String(s).padStart(2, '0')},${f}`;
 }
 
+const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+/** "2027-01-03" becomes "3 Januari". */
+export const dayText = (day: string) => `${Number(day.slice(8, 10))} ${MONTHS[Number(day.slice(5, 7)) - 1]}`;
+/** "15 sampai 21 Februari 2027". */
+export const spanText = (from: string, to: string) => `${from.slice(0, 7) === to.slice(0, 7) ? Number(from.slice(8, 10)) : dayText(from)} sampai ${dayText(to)} ${to.slice(0, 4)}`;
+
 /** Seconds between two times: "2,41". */
 export const gap = (hundredths: number) => `${Math.floor(Math.abs(hundredths) / 100)},${String(Math.abs(hundredths) % 100).padStart(2, '0')}`;
 

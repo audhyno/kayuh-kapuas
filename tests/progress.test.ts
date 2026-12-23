@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CHAPTERS, TRIPS, allStars, goalText, isOpen, reached } from '../src/career.ts';
 import { MEDALS, REWARD, finishRace, fresh, levelOf, missionsOf, today, type Report } from '../src/progress.ts';
+import { FESTS } from '../src/sim/events.ts';
 import { Race } from '../src/sim/race.ts';
-import { read } from '../src/store.ts';
+import { isCode, merge, newCode, read, showCode } from '../src/store.ts';
 import { HATS, LIVERIES } from '../src/world/sampan.ts';
 
 const now = Date.parse('2026-12-23T03:00:00Z');
@@ -88,13 +89,48 @@ test('each medal can be won, and only once', () => {
   const first = finishRace(p, report(), now);
   assert.ok(first.medals.some((m) => m.id === 'menang'));
   assert.equal(finishRace(p, report(), now).medals.length, 0);
-  Object.assign(p, { won: [4, 4, 4], skies: 15, oranges: 3000, days: 9, online: 9, onlineWins: 9, stars: Object.fromEntries(TRIPS.map((t) => [t.id, 7])) });
+  Object.assign(p, { won: [4, 4, 4], skies: 15, oranges: 3000, days: 9, online: 9, onlineWins: 9, cups: 1, fests: { 'cap-go-meh-2027': 2 }, stars: Object.fromEntries(TRIPS.map((t) => [t.id, 7])) });
   finishRace(p, report({ bumps: 0, near: 9, streak: 60, lead: 9, gas: 0, beat: true, course: 1 }), now);
-  finishRace(p, report({ course: 2 }), now);
+  finishRace(p, report({ course: 2, mode: 'acara', fest: 'cap-go-meh-2027' }), now);
+  finishRace(p, report({ mode: 'grup' }), now);
+  finishRace(p, report({ mode: 'bareng', duo: true }), now);
   assert.deepEqual(MEDALS.filter((m) => !p.medals.includes(m.id)).map((m) => m.id), []);
 });
 
 test('prices rise, and a mission buys something small', () => {
-  for (const list of [LIVERIES, HATS]) list.forEach((x, i) => assert.ok(!i || x.price > list[i - 1].price));
+  // Coats of a feast have no price: they are earned.
+  for (const list of [LIVERIES.filter((l) => !l.fest), HATS]) list.forEach((x, i) => assert.ok(!i || x.price > list[i - 1].price));
+  assert.deepEqual(LIVERIES.filter((l) => l.fest).map((l) => l.fest).sort(), Object.keys(FESTS).sort());
   assert.ok(REWARD.oranges < LIVERIES[1].price * 2);
+});
+
+test('whoever runs out of time keeps what was won on the way, and nothing more', () => {
+  const p = fresh();
+  const late = finishRace(p, report({ mode: 'bareng', rank: 5, part: 0.6, streak: 60, bumps: 0, weather: 2 }), now);
+  assert.deepEqual([p.races, p.wins, p.online, p.skies, p.won, p.oranges], [0, 0, 0, 0, [0, 0, 0], 20]);
+  assert.ok(late.xp > 25 && late.oranges >= 20 && !late.medals.length);
+  const whole = finishRace(fresh(), report({ mode: 'bareng', rank: 5, streak: 60, bumps: 0, weather: 2 }), now);
+  assert.ok(whole.xp > late.xp);
+  // Standing still in the harbour brings nothing.
+  const idle = finishRace(fresh(), report({ mode: 'bareng', rank: 5, part: 0.02, oranges: 0, near: 0, gas: 0, streak: 0, clean: 0, draft: 0, passed: 0, bumps: 0 }), now);
+  assert.deepEqual([idle.xp, idle.oranges], [0, 0]);
+});
+
+test('two phones put together lose nothing and win nothing twice', () => {
+  const here = read(null);
+  const there = read(null);
+  assert.notEqual(here.secret, there.secret);
+  Object.assign(here, { name: 'Budi', xp: 300, wallet: 90, coats: [0, 2], best: { '0/1': 11000 }, stars: { k1: 1 }, medals: ['mulai'], at: 2000, groups: [{ code: 'ABCDE', name: 'Satu' }], music: false, kampung: 2 });
+  Object.assign(there, { name: 'Budi R', xp: 900, wallet: 40, coats: [0, 5], best: { '0/1': 10500, '1/1': 9000 }, stars: { k1: 6 }, medals: ['menang'], at: 1000, code: newCode(), groups: [{ code: 'ABCDE', name: 'Satu' }, { code: 'FGHJK', name: 'Dua' }] });
+  const m = merge(here, there);
+  assert.deepEqual([m.secret, m.xp, m.wallet, m.coats, m.best, m.stars, m.medals.length, m.music, m.code, m.kampung], [there.secret, 900, 90, [0, 2, 5], { '0/1': 10500, '1/1': 9000 }, { k1: 7 }, 2, false, there.code, 2]);
+  assert.deepEqual(m.groups.map((g) => g.code), ['ABCDE', 'FGHJK']);
+  // Now both are the same player. The newer one knows what was spent, and putting them together again changes nothing.
+  const later = { ...structuredClone(m), wallet: 10, coats: [0, 2, 3, 5], at: 5000 };
+  const again = merge({ ...structuredClone(m), at: 4000 }, later);
+  assert.deepEqual([again.wallet, again.coats], [10, [0, 2, 3, 5]]);
+  assert.deepEqual(merge(again, later), merge(later, again));
+  assert.deepEqual(read(JSON.parse(JSON.stringify(again))), again);
+  for (let i = 0; i < 50; i++) assert.ok(isCode(newCode()));
+  assert.match(showCode(newCode()), /^[A-Z]{4}-[A-Z]{4}-[A-Z]{4}$/);
 });

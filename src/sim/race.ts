@@ -50,8 +50,10 @@ export interface Setup {
   assist: boolean;
   /** Who sits where when several people race together. The first one is the player. */
   seats: Seat[] | null;
+  /** Two people share the boat: the side on which this one paddles. */
+  duo: Side | 0;
 }
-export const setup = (change: Partial<Setup> = {}): Setup => ({ course: 0, weather: 0, level: 0, seed: 1, layout: 0, kind: 0, rivals: 4, boost: 1, assist: false, seats: null, ...change });
+export const setup = (change: Partial<Setup> = {}): Setup => ({ course: 0, weather: 0, level: 0, seed: 1, layout: 0, kind: 0, rivals: 4, boost: 1, assist: false, seats: null, duo: 0, ...change });
 
 /** What another device tells about a boat, at a moment of the race. */
 export interface News {
@@ -135,6 +137,15 @@ export class Race {
   rank = 1;
   topSpeed = 0;
 
+  /** Side of this person while somebody else paddles the other one. */
+  duo: Side | 0;
+  /** Hears what this person does, for the device of the other one. */
+  onDeed: (deed: Deed, time: number) => void = () => {};
+  /** Newest strokes of a shared boat, in seconds. */
+  private beats: number[] = [];
+  /** What the captain says about the shared boat. */
+  private truth: News | null = null;
+
   private held = new Set<Side>();
   private place = 0;
   private shots = 0;
@@ -152,6 +163,7 @@ export class Race {
     const o = (this.setup = setup(change));
     useRiver(o.course, o.weather);
     this.level = o.level;
+    this.duo = o.duo;
     this.obstacles = makeObstacles(o.layout);
     this.treats = makeTreats(o.layout);
     this.rnd = random(o.seed * 7 + 3);
@@ -200,7 +212,8 @@ export class Race {
     if (this.phase === 'siap') this.phase = 'hitung';
   }
 
-  press(side: Side) {
+  press(at: Side) {
+    const side = this.duo || at;
     if (this.held.has(side)) return;
     this.note(DEED.press[side]);
     this.held.add(side);
@@ -209,11 +222,44 @@ export class Race {
     this.steer(side);
   }
 
-  release(side: Side) {
+  release(at: Side) {
+    const side = this.duo || at;
     if (!this.held.has(side)) return;
     this.note(DEED.release[side]);
     this.held.delete(side);
     this.steer(this.held.size ? (-side as Side) : 0);
+  }
+
+  /** What the other person in the boat did, and when. It arrives a moment later, but counts from when it was done. */
+  partner(deed: Deed, time: number) {
+    if (!this.duo) return;
+    const side = -this.duo as Side;
+    if (deed <= 2) {
+      if (this.held.has(side)) return;
+      this.held.add(side);
+      if (this.phase === 'jalan') this.paddle(0, side, clamp(this.time - time, 0, 0.6));
+      this.steer(side);
+    } else if (deed === 5) {
+      const b = this.player;
+      if (this.phase !== 'jalan') return;
+      // Both share the energy; the one who asked for it had enough.
+      b.energy = Math.max(b.energy, 0.334);
+      if (burst(b)) this.events.push({ type: 'gas', boat: 0 });
+    } else if (this.held.delete(side)) this.steer(this.held.size ? this.duo : 0);
+  }
+
+  /** The other person is gone: from now on both sides belong to this one. */
+  alone() {
+    if (!this.duo) return;
+    this.held.delete(-this.duo as Side);
+    this.steer(this.held.size ? this.duo : 0);
+    this.duo = 0;
+    this.truth = null;
+  }
+
+  /** Where the captain's device sees the shared boat. */
+  correct(news: News) {
+    if (!this.truth || news.time >= this.truth.time) this.truth = news;
   }
 
   /** Spends a third of the energy on a burst of speed. */
@@ -226,7 +272,9 @@ export class Race {
   }
 
   private note(deed: Deed) {
-    if (this.phase === 'hitung' || this.phase === 'jalan') this.log.push(this.ticks, deed);
+    if (this.phase !== 'hitung' && this.phase !== 'jalan') return;
+    this.log.push(this.ticks, deed);
+    if (this.duo) this.onDeed(deed, this.time);
   }
 
   /** Repeats a deed from a log. */
@@ -238,6 +286,7 @@ export class Race {
   }
 
   letGo() {
+    if (this.duo) return this.release(this.duo);
     if (this.held.size) this.note(DEED.let);
     this.held.clear();
     this.steer(0);
@@ -251,8 +300,14 @@ export class Race {
     b.hold = next;
   }
 
-  private paddle(boat: number, side: Side) {
-    const timing = stroke(this.boats[boat], side);
+  private paddle(boat: number, side: Side, late = 0) {
+    let timing: Timing;
+    if (this.duo && !boat) {
+      const at = this.time - late;
+      const before = this.beats.filter((t) => t < at).at(-1) ?? -9;
+      timing = stroke(this.player, side, at - before, Math.min(this.player.since, late));
+      this.beats = [...this.beats, at].sort((a, b) => a - b).slice(-4);
+    } else timing = stroke(this.boats[boat], side);
     this.events.push({ type: 'kayuh', boat, side, timing });
     if (boat) return;
     const t = this.tally;
@@ -325,6 +380,7 @@ export class Race {
     this.wakes(dt);
     const from = this.boats.map((b) => b.s);
     this.boats.forEach((b, i) => (this.by[i] === 'jauh' ? this.trace(i, dt) : move(b, dt)));
+    if (this.truth) this.follow(this.truth, dt);
     this.collide(dt);
     this.boats.forEach((b, i) => {
       // Boats from other devices report their own time.
@@ -383,6 +439,26 @@ export class Race {
     b.hold = n.hold;
     if (n.gas && !b.gas) this.events.push({ type: 'gas', boat: i });
     b.gas = n.gas ? 0.5 : 0;
+  }
+
+  /** Draws the shared boat gently to where the captain's device sees it, so that both people look at the same race. */
+  private follow(n: News, dt: number) {
+    const b = this.player;
+    const age = this.time - n.time;
+    if (age > 1.2 || this.phase !== 'jalan') return;
+    const run = clamp(age, 0, 0.6);
+    const s = n.s + n.vs * run;
+    const e = slice(s);
+    const d = clamp(n.d + n.vd * run * 0.8, -e.left + 0.8, e.right - 0.8);
+    const far = Math.abs(s - b.s) > 9 || Math.abs(d - b.d) > 6;
+    const k = far ? 1 : ease(3, dt);
+    b.s += (s - b.s) * k;
+    b.d += (d - b.d) * k;
+    const w = at(b.s, b.d);
+    b.x = w.x;
+    b.z = w.z;
+    b.h = wrap(b.h + wrap(w.h + n.h - b.h) * (far ? 1 : ease(1.8, dt)));
+    b.u += (n.u - b.u) * (far ? 1 : ease(1.8, dt));
   }
 
   /** The same news about a boat of this device, for the others. */

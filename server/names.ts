@@ -9,11 +9,20 @@ export const PLAIN = 'Pendayung';
 /** Name for public lists. Links and rude words become a plain word. */
 export function publicName(raw: unknown): string {
   const name = cleanName(typeof raw === 'string' ? raw : '');
-  if (!name) return PLAIN;
+  return name && friendly(name) ? name : PLAIN;
+}
+
+/** Name of a group, or nothing when it will not do. */
+export function groupName(raw: unknown): string {
+  const name = cleanName(typeof raw === 'string' ? raw : '', 26);
+  return [...name].length > 1 && friendly(name) ? name : '';
+}
+
+function friendly(name: string): boolean {
   const flat = [...name.toLowerCase().normalize('NFKD')].map((c) => LETTERS[c] ?? c).join('');
   const tight = flat.replace(/[^a-z]/g, '').replace(/(.)\1+/g, '$1');
-  if (RUDE.test(flat) || RUDE.test(tight) || /https?:|www\.|\.(com|net|id|org|xyz)\b/.test(flat)) return PLAIN;
-  return name;
+  if (RUDE.test(flat) || RUDE.test(tight) || /https?:|www\.|\.(com|net|id|org|xyz)\b/.test(flat)) return false;
+  return true;
 }
 
 /** Coat of paint, hat, trail and kind of boat, as places in their lists. */

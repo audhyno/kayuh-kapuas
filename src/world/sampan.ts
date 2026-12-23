@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { TEMPO, type Boat } from '../sim/boat.ts';
+import type { FestKey } from '../sim/events.ts';
 import { clamp, ease, lerp, smooth } from '../sim/math.ts';
 import { Builder, PAINT as C, poster, shape } from './kit.ts';
 
-type Pattern = 'insang' | 'segi' | 'garis' | 'bulat' | 'polos';
+type Pattern = 'insang' | 'segi' | 'garis' | 'bulat' | 'sisik' | 'polos';
 
 export interface Team {
   name: string;
@@ -22,10 +23,13 @@ export interface Look extends Team {
   head: number;
   /** Place in TRAILS. */
   trail: number;
+  /** Second paddler, who sits in front, and whether the one behind paddles on the left. */
+  mate?: Look;
+  left?: boolean;
 }
 
-/** Coats of paint and their price in oranges. */
-export const LIVERIES: (Team & { price: number })[] = [
+/** Coats of paint and their price in oranges. Those of a feast cannot be bought. New ones go to the end: saves know them by their place. */
+export const LIVERIES: (Team & { price: number; fest?: FestKey })[] = [
   { name: 'Keraton', price: 0, hull: '#1f7a56', trim: '#f2b632', shirt: '#f5bb2f', hat: '#f8ebc4', pattern: 'insang' },
   { name: 'Caping', price: 30, hull: '#2a83a8', trim: '#f6e3b4', shirt: '#2a83a8', hat: '#f2b632', pattern: 'segi' },
   { name: 'Meriam karbit', price: 80, hull: '#f2b632', trim: '#c7362a', shirt: '#c7362a', hat: '#f8ebc4', pattern: 'garis' },
@@ -38,7 +42,14 @@ export const LIVERIES: (Team & { price: number })[] = [
   { name: 'Purnama', price: 460, hull: '#1d2f63', trim: '#c9d6ff', shirt: '#33488c', hat: '#e6ecff', pattern: 'bulat' },
   { name: 'Khatulistiwa', price: 560, hull: '#0f3a31', trim: '#ff8a2e', shirt: '#ff8a2e', hat: '#ffd876', pattern: 'garis' },
   { name: 'Emas Kadriyah', price: 900, hull: '#e0a526', trim: '#fff3d2', shirt: '#0f3a31', hat: '#ffe08a', pattern: 'insang' },
+  { name: 'Pesta Air', price: 0, fest: 'akhir-tahun', hull: '#17245e', trim: '#ff7ab8', shirt: '#ff7ab8', hat: '#ffe08a', pattern: 'bulat' },
+  { name: 'Naga Bersinar', price: 0, fest: 'cap-go-meh', hull: '#f5a81c', trim: '#c9190f', shirt: '#c9190f', hat: '#f5d04a', pattern: 'sisik' },
+  { name: 'Karbit Raya', price: 0, fest: 'meriam-karbit', hull: '#0b5a3c', trim: '#ffe9b0', shirt: '#fff3d2', hat: '#0b5a3c', pattern: 'garis' },
+  { name: 'Tanpa Bayangan', price: 0, fest: 'kulminasi', hull: '#fff6dc', trim: '#f07f13', shirt: '#ffcf4a', hat: '#ffffff', pattern: 'segi' },
+  { name: 'Hari Jadi', price: 0, fest: 'hari-jadi', hull: '#6b1a2c', trim: '#f2c14e', shirt: '#6b1a2c', hat: '#f2c14e', pattern: 'insang' },
 ];
+/** Coat that belongs to a feast. */
+export const festCoat = (key: FestKey) => LIVERIES.findIndex((l) => l.fest === key);
 
 export const HATS = [
   { name: 'Caping', price: 0 },
@@ -154,6 +165,7 @@ export function sampanHull(paint: string, trim: string, pattern: Pattern, rows =
       if (pattern === 'insang') for (const k of [-1, 1]) b.box(0.014, 0.095, 0.026, mark, { at: [at[0], at[1] + k * 0.032, at[2]], turn: [k * 0.62, turn, 0], vary: 0 });
       else if (pattern === 'segi') b.box(0.014, 0.07, 0.07, mark, { at, turn: [Math.PI / 4, turn, 0], vary: 0 });
       else if (pattern === 'garis' && i % 2) b.box(0.014, 0.17, 0.09, mark, { at, turn: [0, turn, 0], vary: 0 });
+      else if (pattern === 'sisik') for (const k of [0, 1]) b.ball(0.047, mark, { at: skin(t + k * 0.015, 0.28 + k * 0.42, s), size: [0.3, 0.85, 1], detail: 1, vary: 0 });
       else if (pattern === 'bulat' && i % 2) b.ball(0.05, mark, { at, size: [0.3, 1, 1], detail: 1, vary: 0 });
     }
   }
@@ -252,52 +264,29 @@ const Y = new THREE.Vector3(0, 1, 0);
 const REST = v();
 const tmp = { a: v(), b: v(), c: v(), d: v(), q: new THREE.Quaternion() };
 
-/** A sampan with someone paddling it. */
-export class Sampan {
-  readonly group = new THREE.Group();
-  private readonly body = new THREE.Group();
+type Motion = Pick<Boat, 'x' | 'z' | 'h' | 'u' | 'r' | 'since' | 'last' | 'hold' | 'held' | 'dazed' | 'rhythm' | 'gas'>;
+type Add = (g: THREE.BufferGeometry, to: THREE.Object3D) => THREE.Mesh;
+
+/** Somebody kneeling in a boat. With a side of their own they never swing the paddle across. */
+class Paddler {
+  private readonly root = new THREE.Group();
   private readonly torso = new THREE.Group();
   private readonly paddle = new THREE.Group();
   private readonly arms: THREE.Mesh[] = [];
-  private roll = 0;
-  private pitch = 0;
+  private readonly own: -1 | 0 | 1;
   private pose = 1;
   private dip = 0;
   private sweep = 0;
   private rest = 1;
-  private readonly seed: number;
+  private since = 9;
   /** Where the blade is, for splashes. */
   readonly blade = new THREE.Vector3();
 
-  /** Waves of a ship nearby, 0 to 1. */
-  swell = 0;
-
-  /** 1 is solid; lower lets the picture through when the boat blocks the view. */
-  readonly solid = { value: 1 };
-
-  /** Colors of what it leaves behind. */
-  readonly trail: readonly string[];
-  /** Where the bow and the stern are. */
-  readonly long: number;
-
-  constructor(t: Look, seat: number, ghost = false) {
-    this.trail = TRAILS[t.trail].colors;
-    const [w, h, l] = BUILD[t.kind];
-    this.long = l;
-    this.seed = seat * 1.9;
-    const paint = poster({ ghost, solid: this.solid });
-    const add = (g: THREE.BufferGeometry, to: THREE.Object3D) => {
-      const m = new THREE.Mesh(g, paint);
-      m.castShadow = !ghost;
-      m.receiveShadow = !ghost;
-      to.add(m);
-      return m;
-    };
-    const hull = add(sampanHull(t.hull, t.trim, t.pattern), this.body);
-    const inside = lid();
-    for (const m of [hull, inside]) m.scale.set(w, h, l);
-    this.body.add(inside);
-    if (t.kind) add(part((b) => fittings(b, t.kind, t)), this.body);
+  constructor(t: Look, add: Add, body: THREE.Object3D, ahead = 0, own: -1 | 0 | 1 = 0) {
+    this.own = own;
+    this.pose = own || 1;
+    this.root.position.z = -ahead;
+    body.add(this.root);
     // Kneeling legs.
     add(part((b) => {
       for (const s of [-1, 1]) {
@@ -305,7 +294,7 @@ export class Sampan {
         b.bar([s * 0.2, 0.26, 0.26], [s * 0.17, 0.2, 0.78], 0.13, '#33424a');
       }
       b.ball(0.2, '#33424a', { at: [0, 0.4, 0.78] });
-    }), this.body);
+    }), this.root);
     this.torso.position.set(0, 0.42, 0.76);
     add(part((b) => {
       b.tube(0.2, 0.17, 0.56, t.shirt, { at: [0, 0.3, 0], sides: 10, size: [1.12, 1, 0.8] });
@@ -316,45 +305,44 @@ export class Sampan {
       b.ball(0.145, '#b07a52', { at: [0, 0.8, -0.01], size: [0.92, 1.1, 1] });
       headwear(b, t.head, t);
     }), this.torso);
-    this.body.add(this.torso);
+    this.root.add(this.torso);
     add(part((b) => {
       b.tube(0.026, 0.026, 1.62, '#c98f4e', { at: [0, 0, 0], sides: 7 });
       b.box(0.17, 0.05, 0.05, '#c98f4e', { at: [0, 0.8, 0] });
       b.ball(1, t.trim, { at: [0, -0.98, 0], size: [0.12, 0.34, 0.025], detail: 2 });
       b.box(0.03, 0.5, 0.045, C.gading, { at: [0, -0.95, 0] });
     }), this.paddle);
-    this.body.add(this.paddle);
+    this.root.add(this.paddle);
     for (let i = 0; i < 2; i++) {
-      this.arms.push(add(part((b) => limb(b, 0.34, 0.085, 0.066, t.shirt)), this.body));
-      this.arms.push(add(part((b) => { limb(b, 0.34, 0.06, 0.05, '#b07a52'); b.ball(0.062, '#b07a52', { at: [0, 0.35, 0] }); }), this.body));
+      this.arms.push(add(part((b) => limb(b, 0.34, 0.085, 0.066, t.shirt)), this.root));
+      this.arms.push(add(part((b) => { limb(b, 0.34, 0.06, 0.05, '#b07a52'); b.ball(0.062, '#b07a52', { at: [0, 0.35, 0] }); }), this.root));
     }
-    this.group.add(this.body);
   }
 
-  /** `turn` is the turning speed, used to lean into a bend. */
-  update(b: Pick<Boat, 'x' | 'z' | 'h' | 'u' | 'r' | 'since' | 'last' | 'hold' | 'held' | 'dazed' | 'rhythm' | 'gas'>, time: number, dt: number) {
-    const speed = clamp(b.u / 9, 0, 1.2);
-    const pull = b.since < 0.34 ? Math.sin((b.since / 0.34) * Math.PI) : 0;
-    this.roll = lerp(this.roll, clamp(b.r, -1, 1) * 0.16 * speed + b.last * pull * 0.045 + (b.dazed > 0 ? Math.sin(time * 24) * 0.14 * b.dazed : 0), ease(9, dt));
-    this.pitch = lerp(this.pitch, 0.018 + speed * 0.028 + pull * 0.022 + (b.gas > 0 ? 0.045 : 0), ease(8, dt));
-    const wave = Math.sin(time * 1.7 + this.seed) * 0.035 + Math.sin(time * 2.9 + b.x * 0.1) * 0.02;
-    this.group.position.set(b.x, wave - 0.03 + Math.sin(time * 2.6) * 0.09 * this.swell, b.z);
-    this.group.rotation.set(0, -b.h, 0);
-    this.body.rotation.set(this.pitch + Math.sin(time * 1.9 + this.seed) * 0.012 + Math.sin(time * 2.6 + 1) * 0.035 * this.swell, 0, -this.roll + Math.sin(time * 1.3 + this.seed) * 0.018 + Math.sin(time * 2.1) * 0.09 * this.swell);
+  /** Whether a stroke on this side is this person's. */
+  does(side: number) {
+    return !this.own || this.own === side;
+  }
 
+  update(b: Motion, dt: number) {
+    const { own } = this;
+    // With somebody else in the boat only the strokes on the own side are one's own.
+    this.since = !own || b.last === own ? Math.min(b.since, own ? this.since + dt : 9e9) : this.since + dt;
+    const { since } = this;
+    const last = own || b.last;
+    const steering = b.hold !== 0 && b.held > 0.17 && since > 0.3 && (!own || b.hold === own);
     // Swing over to the other side for the next stroke, unless this side is held as a rudder.
-    const steering = b.hold !== 0 && b.held > 0.17 && b.since > 0.3;
-    const cross = steering ? b.hold : b.since < 0.36 ? b.last : lerp(b.last, -b.last, smooth(0.36, TEMPO - 0.04, b.since));
+    const cross = own ? own : steering ? b.hold : since < 0.36 ? last : lerp(last, -last, smooth(0.36, TEMPO - 0.04, since));
     this.pose = lerp(this.pose, cross, ease(26, dt));
-    const phase = clamp(b.since / 0.36, 0, 1);
-    const dip = steering ? 0.9 : b.since < 0.38 ? Math.sin(Math.PI * clamp(phase * 1.05, 0, 1)) ** 0.5 : 0;
+    const phase = clamp(since / 0.36, 0, 1);
+    const dip = steering ? 0.9 : since < 0.38 ? Math.sin(Math.PI * clamp(phase * 1.05, 0, 1)) ** 0.5 : 0;
     this.dip = lerp(this.dip, dip, ease(30, dt));
-    const sweep = steering ? 0.62 : b.since < 0.38 ? lerp(-0.85, 0.72, smooth(0, 1, phase)) : lerp(0.72, -0.85, smooth(0.38, TEMPO, b.since));
+    const sweep = steering ? 0.62 : since < 0.38 ? lerp(-0.85, 0.72, smooth(0, 1, phase)) : lerp(0.72, -0.85, smooth(0.38, own ? TEMPO * 1.7 : TEMPO, since));
     this.sweep = lerp(this.sweep, sweep, ease(28, dt));
 
     const side = this.pose;
     // Without strokes the paddle comes to rest across the knees.
-    this.rest = lerp(this.rest, steering ? 0 : smooth(1.1, 1.9, b.since), ease(6, dt));
+    this.rest = lerp(this.rest, steering ? 0 : own ? smooth(1.7, 2.6, since) : smooth(1.1, 1.9, since), ease(6, dt));
     const rest = this.rest;
     this.torso.rotation.set(-0.12 - this.sweep * -0.2 - (1 - Math.abs(this.sweep)) * 0.03, side * 0.24 * -this.sweep, -side * 0.13);
     // Paddle: blade outside the hull, grip above the other shoulder.
@@ -365,20 +353,14 @@ export class Sampan {
     const axis = tmp.c.copy(grip).sub(blade).normalize();
     this.paddle.quaternion.setFromUnitVectors(Y, axis);
     this.paddle.position.copy(blade).addScaledVector(axis, 1);
-    this.body.updateMatrixWorld(true);
-    this.blade.copy(blade).applyMatrix4(this.body.matrixWorld);
+    this.root.updateWorldMatrix(true, true);
+    this.blade.copy(blade).applyMatrix4(this.root.matrixWorld);
 
     const top = this.paddle.position.clone().addScaledVector(axis, 0.72);
     const low = this.paddle.position.clone().addScaledVector(axis, -0.18);
     const near = side >= 0 ? 1 : 0;
     this.reach(0, near ? top : low);
     this.reach(1, near ? low : top);
-  }
-
-  dispose() {
-    this.group.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.geometry.dispose();
-    });
   }
 
   /** Two-part arm from the shoulder to a hand. */
@@ -398,5 +380,79 @@ export class Sampan {
     upper.quaternion.setFromUnitVectors(Y, out.copy(elbow).sub(shoulder).normalize());
     lower.position.copy(elbow);
     lower.quaternion.setFromUnitVectors(Y, out.copy(shoulder).addScaledVector(to, len).sub(elbow).normalize());
+  }
+}
+
+/** Room between two people in one boat. */
+const APART = 1.75;
+
+/** A sampan with one or two people paddling it. */
+export class Sampan {
+  readonly group = new THREE.Group();
+  private readonly body = new THREE.Group();
+  private readonly crew: Paddler[] = [];
+  private roll = 0;
+  private pitch = 0;
+  private readonly seed: number;
+  private last = 0;
+
+  /** Waves of a ship nearby, 0 to 1. */
+  swell = 0;
+
+  /** 1 is solid; lower lets the picture through when the boat blocks the view. */
+  readonly solid = { value: 1 };
+
+  /** Colors of what it leaves behind. */
+  readonly trail: readonly string[];
+  /** Where the bow and the stern are. */
+  readonly long: number;
+
+  constructor(t: Look, seat: number, ghost = false) {
+    this.trail = TRAILS[t.trail].colors;
+    const [w, h, l] = BUILD[t.kind];
+    this.long = l;
+    this.seed = seat * 1.9;
+    const paint = poster({ ghost, solid: this.solid });
+    const add: Add = (g, to) => {
+      const m = new THREE.Mesh(g, paint);
+      m.castShadow = !ghost;
+      m.receiveShadow = !ghost;
+      to.add(m);
+      return m;
+    };
+    const hull = add(sampanHull(t.hull, t.trim, t.pattern), this.body);
+    const inside = lid();
+    for (const m of [hull, inside]) m.scale.set(w, h, l);
+    this.body.add(inside);
+    if (t.kind) add(part((b) => fittings(b, t.kind, t)), this.body);
+    const side = t.left ? -1 : 1;
+    if (t.mate) this.crew.push(new Paddler(t, add, this.body, -0.35, side), new Paddler(t.mate, add, this.body, APART - 0.35, -side as -1 | 1));
+    else this.crew.push(new Paddler(t, add, this.body));
+    this.group.add(this.body);
+  }
+
+  /** Where the blade of the last stroke is, for splashes. */
+  get blade(): THREE.Vector3 {
+    return this.crew[this.last].blade;
+  }
+
+  /** `turn` is the turning speed, used to lean into a bend. */
+  update(b: Motion, time: number, dt: number) {
+    const speed = clamp(b.u / 9, 0, 1.2);
+    const pull = b.since < 0.34 ? Math.sin((b.since / 0.34) * Math.PI) : 0;
+    this.roll = lerp(this.roll, clamp(b.r, -1, 1) * 0.16 * speed + b.last * pull * 0.045 + (b.dazed > 0 ? Math.sin(time * 24) * 0.14 * b.dazed : 0), ease(9, dt));
+    this.pitch = lerp(this.pitch, 0.018 + speed * 0.028 + pull * 0.022 + (b.gas > 0 ? 0.045 : 0), ease(8, dt));
+    const wave = Math.sin(time * 1.7 + this.seed) * 0.035 + Math.sin(time * 2.9 + b.x * 0.1) * 0.02;
+    this.group.position.set(b.x, wave - 0.03 + Math.sin(time * 2.6) * 0.09 * this.swell, b.z);
+    this.group.rotation.set(0, -b.h, 0);
+    this.body.rotation.set(this.pitch + Math.sin(time * 1.9 + this.seed) * 0.012 + Math.sin(time * 2.6 + 1) * 0.035 * this.swell, 0, -this.roll + Math.sin(time * 1.3 + this.seed) * 0.018 + Math.sin(time * 2.1) * 0.09 * this.swell);
+    this.last = this.crew.length > 1 && !this.crew[0].does(b.last) ? 1 : 0;
+    for (const p of this.crew) p.update(b, dt);
+  }
+
+  dispose() {
+    this.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+    });
   }
 }

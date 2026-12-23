@@ -1,16 +1,17 @@
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { PHRASES, runner } from '../src/sim/lobby.ts';
+import { isKampung } from '../src/league.ts';
+import { PHRASES, runner, speaker } from '../src/sim/lobby.ts';
 import { CHANNEL, type Store } from './db.ts';
+import { word } from './groups.ts';
 import { address } from './http.ts';
+import { earn } from './league.ts';
 import { checkLook, publicName } from './names.ts';
-import { advance, arrive, begin, choose, due, find, here, join, makeRoom, ready, remove, view, type Room } from './room.ts';
-import { Refusal, SIM, limit } from './scores.ts';
+import { advance, arrive, begin, choose, due, earnings, find, here, join, makeRoom, ready, remove, view, type Room } from './room.ts';
+import { Refusal, SIM, idOf, limit } from './scores.ts';
 
-/** Letters that nobody mixes up when a code is read aloud. */
-const LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ';
 const token = (n: number) => randomBytes(n).toString('base64url');
 
 /** A boat on the way: seat, then the numbers of `News`. */
@@ -34,6 +35,8 @@ interface Hall {
   flush: NodeJS.Timeout | null;
   busy: boolean;
   far: Map<number, Spot>;
+  /** How far each boat has come in race number `no`. */
+  way: { no: number; at: Map<number, number> };
 }
 
 interface Options {
@@ -101,9 +104,15 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
       const [row] = await q('select data from ruang where kode = $1 for update', [code]);
       if (!row) throw Object.assign(new Refusal('Ruang ini tidak ada atau sudah ditutup. Periksa kodenya, atau buat ruang baru.', 404));
       const r: Room = row.data;
+      const { way } = halls.get(code) ?? {};
+      if (way && r.stage === 'balap' && r.heat?.no === way.no) for (const [i, s] of way.at) r.heat.way[i] = Math.max(r.heat.way[i] ?? 0, s);
+      const over = r.stage === 'balap' ? r.heat!.no : 0;
       const moved = advance(r, Date.now());
       const result = await work(r);
       if (result === false && !moved) return null;
+      if (over && r.stage === 'hasil' && r.heat?.no === over) {
+        for (const { m, points } of earnings(r)) r.heat.league[m.id] = (await earn(q, { id: m.pid, name: m.name, kampung: m.kampung }, points, Date.now())).added;
+      }
       r.rev++;
       await q('update ruang set data = $2, umum = $3, isi = $4, diubah = now() where kode = $1', [code, JSON.stringify(r), r.open, here(r).length]);
       await q('select pg_notify($1, $2)', [CHANNEL, JSON.stringify({ t: 'room', code, from: SERVER })]);
@@ -128,8 +137,18 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
     if (m.t === 'room') {
       const r = await load(m.code);
       if (r) apply(m.code, r);
-    } else if (m.t === 'say') cast(h, m.m);
+    } else if (m.t === 'say') {
+      if (m.m.t === 'pos') for (const p of m.m.d) note(h, p);
+      cast(h, m.m);
+    } else if (m.t === 'to') for (const s of h.links) if (s.id === m.id) send(s, m.m);
   });
+
+  /** Remembers how far a boat has come, for those who do not make it in time. */
+  function note(h: Hall, p: Spot) {
+    const no = h.room.heat?.no ?? 0;
+    if (h.way.no !== no) h.way = { no, at: new Map() };
+    h.way.at.set(p[0], Math.max(h.way.at.get(p[0]) ?? 0, Math.round(p[2])));
+  }
 
   /** Passes the places of boats on, a few times a second and all together. */
   function relay(h: Hall) {
@@ -156,14 +175,30 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
     const h = halls.get(s.code!);
     const heat = h?.room.heat;
     if (!h || !heat || h.room.stage !== 'balap' || !Array.isArray(raw) || raw.length > 8) return;
-    const runs = runner(h.room, (id) => find(h.room, id)?.gone === null) === s.id;
+    const isHere = (id: string) => find(h.room, id)?.gone === null;
+    const runs = runner(h.room, isHere) === s.id;
     for (const p of raw) {
       if (!Array.isArray(p) || p.length !== 10 || !p.every((v) => typeof v === 'number' && Math.abs(v) < 1e5)) return;
       const seat = heat.seats[p[0]];
-      if (!seat || (seat.id !== s.id && !(seat.id === null && runs))) continue;
+      if (!seat || !(seat.id ? speaker(seat, isHere) === s.id : runs)) continue;
       h.spots.set(p[0], p);
+      note(h, p);
     }
     h.flush ??= setTimeout(() => relay(h), 45);
+  }
+
+  /** What one of two people in a boat does goes straight to the other. */
+  function pass(s: Link, m: any) {
+    const h = halls.get(s.code!);
+    const heat = h?.room.heat;
+    if (!h || !heat || m.no !== heat.no || !Number.isInteger(m.k) || m.k < 1 || m.k > 6 || typeof m.w !== 'number' || !Number.isFinite(m.w)) return;
+    const seat = heat.seats.find((x) => x.mate && (x.id === s.id || x.mate === s.id));
+    if (!seat) return;
+    const id = seat.id === s.id ? seat.mate! : seat.id!;
+    const word = { t: 'beat', no: m.no, k: m.k, w: m.w };
+    const near = [...h.links].filter((x) => x.id === id);
+    for (const x of near) send(x, word);
+    if (!near.length && find(h.room, id)?.gone === null) void announce({ t: 'to', code: s.code, id, m: word }).catch(report);
   }
 
   async function enter(s: Link, m: any) {
@@ -171,6 +206,8 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
     let code = String(m.code ?? '').toUpperCase().slice(0, 6);
     const name = publicName(m.name);
     const look = checkLook(m.look);
+    const pid = typeof m.who === 'string' && /^[\w-]{20,64}$/.test(m.who) ? idOf(m.who) : '';
+    const kampung = isKampung(m.kampung) ? m.kampung : -1;
     if (m.t === 'quick' || m.t === 'make') {
       code = await store.transaction(async (q) => {
         if (m.t === 'quick') {
@@ -180,9 +217,10 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
         await limit(q, 'ruang', s.ip, 60);
         await q("delete from ruang where diubah < now() - interval '1 day'");
         await q('delete from batas where habis < now()');
+        await q("delete from simpan where diubah < now() - interval '400 days'");
         for (;;) {
-          const next = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
-          const made = await q('insert into ruang (kode, data, umum) values ($1, $2, $3) on conflict do nothing returning kode', [next, JSON.stringify(makeRoom(next, m.t === 'quick')), m.t === 'quick']);
+          const next = word(4);
+          const made = await q('insert into ruang (kode, data, umum) values ($1, $2, $3) on conflict do nothing returning kode', [next, JSON.stringify(makeRoom(next, m.t === 'quick', m.duo === true)), m.t === 'quick']);
           if (made.length) return next;
         }
       });
@@ -196,7 +234,7 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
       if (me && me.secret !== m.secret) me = undefined;
       if (!me) {
         if (m.id) throw new Refusal('Kamu sudah tidak ada di ruang ini. Masuk lagi, ya.', 410);
-        me = { id: token(6), secret: token(18), name, look, points: 0, wins: 0, link: '', gone: null };
+        me = { id: token(6), secret: token(18), name, look, points: 0, wins: 0, link: '', gone: null, pid, kampung };
         join(r, me, Date.now());
       }
       me.gone = null;
@@ -208,7 +246,7 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
     s.code = code;
     if (s.readyState !== 1) return leave(s);
     let h = halls.get(code);
-    if (!h) halls.set(code, (h = { room, links: new Set(), timer: null, spots: new Map(), flush: null, busy: false, far: new Map() }));
+    if (!h) halls.set(code, (h = { room, links: new Set(), timer: null, spots: new Map(), flush: null, busy: false, far: new Map(), way: { no: 0, at: new Map() } }));
     if (h.room.rev < room.rev) h.room = room;
     h.links.add(s);
     send(s, { t: 'in', id, secret, r: view(h.room), now: Date.now() });
@@ -244,6 +282,7 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
         const me = find(r, s.id!)!;
         me.look = checkLook(m.look);
         me.name = publicName(m.name);
+        if (isKampung(m.kampung)) me.kampung = m.kampung;
       }),
     kick: (s, m) =>
       change(s.code!, (r) => {
@@ -301,6 +340,7 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
         return send(s, { t: 'clock', c: m.c, now });
       }
       if (m?.t === 'pos') return move(s, m.d);
+      if (m?.t === 'beat') return pass(s, m);
       queue = queue.then(async () => {
         try {
           if (m?.t === 'join' || m?.t === 'make' || m?.t === 'quick') {

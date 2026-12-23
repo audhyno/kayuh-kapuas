@@ -1,19 +1,24 @@
 import type { App, Outcome, Plan, Tab } from './app.ts';
 import { $, fill, h, icon, toast } from './dom.ts';
+import { sync } from './cloud.ts';
+import { KAMPUNG } from './league.ts';
 import { Link, flush, submit } from './net.ts';
 import { Heatwave, lookOf } from './online.ts';
 import { finishRace, levelOf, type Report } from './progress.ts';
-import { champions, forget } from './screens/champions.ts';
+import { LEAGUE, champions, forget, showBoard } from './screens/champions.ts';
 import { garage, openShelf } from './screens/garage.ts';
+import { openGroup } from './screens/group.ts';
 import { home } from './screens/home.ts';
 import { journey } from './screens/journey.ts';
+import { checkCup, inviteTo, stale } from './screens/league.ts';
 import { result } from './screens/result.ts';
 import { invite, room, settled } from './screens/room.ts';
-import { askName, settings } from './screens/settings.ts';
+import { askName, bring, settings } from './screens/settings.ts';
 import { drawMaps } from './shapes.ts';
-import { POSTER_PICTURE, handOver, makePoster } from './share.ts';
+import { POSTER_PICTURE, handOver, makePoster, sendLink } from './share.ts';
 import { official } from './sim/boards.ts';
 import type { Side } from './sim/boat.ts';
+import { FEST_RACES } from './sim/events.ts';
 import { COURSES } from './sim/courses.ts';
 import { decodeRun, encodeRun } from './sim/ghost.ts';
 import { PHRASES } from './sim/lobby.ts';
@@ -25,7 +30,7 @@ import { save, saved } from './store.ts';
 import { clock } from './text.ts';
 import { Hud } from './ui.ts';
 import { MOODS } from './world/light.ts';
-import { TEAMS, look, type Look } from './world/sampan.ts';
+import { TEAMS, festCoat, look, type Look } from './world/sampan.ts';
 import { Stage } from './world/stage.ts';
 
 type Screen = 'menu' | 'balap' | 'hasil';
@@ -58,6 +63,8 @@ let canal = false;
 let weeds = false;
 let streak = 0;
 let lastPick = 0;
+/** Seconds that were called out before the race in a room is closed. */
+let called = 0;
 /** River and weather behind the menu, once they are there. */
 let backdrop = '';
 let wanted = '';
@@ -67,6 +74,7 @@ let asked = false;
 const link = new Link({
   room: roomNews,
   pos: (list) => heat?.hear(list),
+  beat: (no, deed, time) => heat?.beat(no, deed, time),
   say: (id, k) => {
     const who = link.room?.mates.find((m) => m.id === id);
     if (!who || !PHRASES[k]) return;
@@ -122,6 +130,7 @@ const app: App = {
   publish,
   challenge,
   poster: () => void poster(),
+  settings: () => settings(app, apply),
 };
 const TABS: Record<Tab, [string, (app: App, box: HTMLElement) => void]> = { balap: ['Balap', home], jelajah: ['Jelajah', journey], bareng: ['Bareng', room], juara: ['Juara', champions], sampan: ['Sampan', garage] };
 
@@ -218,7 +227,7 @@ function scene(index: number, weather: number) {
       race = new Race({ course: index, weather, seed: Math.floor(Math.random() * 1000) });
       crew = [];
       stage.view = app.tab === 'sampan' ? 'garasi' : 'poster';
-      stage.setRace(race, null);
+      stage.setRace(race);
     });
   }, backdrop ? 90 : 0);
 }
@@ -242,44 +251,48 @@ async function start(p: Plan) {
     const boss = p.trip?.boss;
     crew = race.boats.slice(1).map((_, i) => (boss ? look({ ...TEAMS[1], ...boss }, { head: 0, trail: 0, ...boss }) : look(TEAMS[(i + 1) % TEAMS.length])));
     stage.paint(lookOf(saved.look));
-    stage.setRace(race, p.ghost ?? null, crew);
-    begin(!!p.ghost);
+    stage.setRace(race, p.shadows ?? (p.ghost ? [{ run: p.ghost, look: p.look && lookOf(p.look, p.ghost.name) }] : []), crew, p.fest?.key ?? null);
+    begin((p.shadows?.map((s) => s.run.name) ?? [p.ghost?.name ?? '']).slice(0, stage.ghostsAt.length));
     race.start();
   });
   starting = false;
 }
 
-function begin(ghost: boolean) {
+function begin(ghosts: string[]) {
   stage.view = 'balap';
   backdrop = '';
   outcome = null;
   turned = near = canal = weeds = false;
-  streak = rest = resultAt = 0;
+  streak = rest = resultAt = called = 0;
   show('balap');
-  hud.show(race, ghost, crew);
+  hud.show(race, ghosts, crew);
+  hud.share(race.duo, heat?.mate?.name);
   $('obrolan').hidden = !heat;
   $('frasa').hidden = true;
   $('dengar').replaceChildren();
   if (heat) hud.hint('Menunggu sampan yang lain');
   else if (saved.races < 3) hud.hint(HOW());
+  else if (plan?.fest && (saved.fests[plan.fest.id] ?? 0) < FEST_RACES) hud.hint(`${plan.fest.name}, balapan ${(saved.fests[plan.fest.id] ?? 0) + 1} dari ${FEST_RACES}`);
   void wake(true);
   (document.activeElement as HTMLElement | null)?.blur();
 }
+/** Two people in one boat have to know who does what. */
+const SHARE = (mate: string) => `Kamu kayuh ${race.duo < 0 ? 'kiri' : 'kanan'}, ${mate} kayuh ${race.duo < 0 ? 'kanan' : 'kiri'}. Bergantian!`;
 const HOW = () => (saved.assist ? 'Tahan kiri atau kanan buat belok' : touch ? 'Ketuk kiri dan kanan bergantian, tiap kali lingkarannya penuh' : 'Tekan ← dan → bergantian, tiap kali lingkarannya penuh');
 
-/** What the player did, for missions, medals and stars. */
-function report(mode: Report['mode']): Report {
+/** What the player did, for missions, medals and stars. `part` is how much of the river, for those who ran out of time. */
+function report(mode: Report['mode'], part = 1): Report {
   const t = race.tally;
   const me = race.player;
   const mine = race.finish[0];
   const { course: c, weather, level } = race.setup;
   return {
     mode, course: c, weather, level, kind: me.kind,
-    rank: race.finish.filter((x, i) => i > 0 && x > 0 && x < mine).length + 1,
+    rank: mine ? race.finish.filter((x, i) => i > 0 && x > 0 && x < mine).length + 1 : race.boats.length,
     boats: race.boats.length, time: mine, lead,
     beat: !!plan?.ghost && Math.round(mine * 100) < plan.ghost.time,
     oranges: race.oranges, bumps: t.bumps, near: t.near, gas: t.gas, drinks: t.drinks, canal: t.canal,
-    streak: t.best, clean: Math.round((me.clean / Math.max(1, me.strokes)) * 100), draft: t.draft, passed: t.passed, trip: plan?.trip?.id,
+    streak: t.best, clean: Math.round((me.clean / Math.max(1, me.strokes)) * 100), draft: t.draft, passed: t.passed, trip: plan?.trip?.id, fest: plan?.fest?.id, duo: !!race.duo, part,
   };
 }
 
@@ -303,15 +316,21 @@ function finish() {
   }
   const r = report(p.mode);
   const gain = finishRace(saved, r, Date.now());
+  // The third race of a feast brings its coat.
+  let prize = -1;
+  if (p.fest && saved.fests[p.fest.id] >= FEST_RACES && !saved.coats.includes(festCoat(p.fest.key))) {
+    prize = festCoat(p.fest.key);
+    saved.coats = [...saved.coats, prize];
+  }
   save();
-  const counts = !race.setup.assist && (p.mode === 'hari' || (free && official(race.setup)));
-  outcome = { plan: p, report: r, gain, run, before, record: record && !race.setup.assist, places: null, counts, asks: counts && !saved.name, why: counts || !free ? '' : race.setup.assist ? 'Kayuh otomatis menyala, jadi waktu ini tidak masuk papan juara.' : `Papan juara ${course.name} dihitung waktu cuacanya ${['senja', 'pagi', 'hujan', 'malam'][course.weather]}.` };
+  const counts = !race.setup.assist && (['hari', 'grup', 'acara'].includes(p.mode) || (free && official(race.setup)));
+  outcome = { plan: p, report: r, gain, run, before, record: record && !race.setup.assist, places: null, league: null, prize, counts, asks: counts && !saved.name, why: counts || p.mode === 'jelajah' ? '' : race.setup.assist ? 'Kayuh otomatis menyala, jadi waktu ini tidak masuk papan juara.' : `Papan juara ${course.name} dihitung waktu cuacanya ${['senja', 'pagi', 'hujan', 'malam'][course.weather]}.` };
   if (counts && saved.name) publish(outcome);
   show('hasil');
   box.scrollTop = 0;
   draw();
   $('hasil-judul').focus({ preventScroll: true });
-  if (gain.medals.length || gain.stars || gain.to.level > gain.from.level) sound.prize();
+  if (prize >= 0 || gain.medals.length || gain.stars || gain.to.level > gain.from.level) sound.prize();
 }
 
 /** Sends the strokes of a race; the server works out the time. */
@@ -320,10 +339,12 @@ function publish(o: Outcome) {
   const again = () => {
     if (outcome === o && screen === 'hasil') draw();
   };
-  submit({ setup: race.setup, log: encodeLog(race.log), day: o.plan?.day }).then(
+  submit({ setup: race.setup, log: encodeLog(race.log), day: o.plan?.day, fest: o.plan?.fest?.id, group: o.plan?.group?.code, week: o.plan?.week }).then(
     (sent) => {
       o.places = sent.places;
+      o.league = sent.league;
       forget();
+      stale();
       again();
     },
     (e: Error & { status?: number }) => {
@@ -342,13 +363,13 @@ function roomNews() {
   const r = link.room!;
   if (!r.open && location.pathname !== `/${r.code}`) history.replaceState(null, '', `/${r.code}`);
   const on = r.heat && (r.stage === 'muat' || r.stage === 'balap');
-  if (on && heat?.heat.no !== r.heat!.no && app.last?.no !== r.heat!.no && r.heat!.seats.some((s) => s.id === link.id)) return void beginHeat();
+  if (on && heat?.heat.no !== r.heat!.no && app.last?.no !== r.heat!.no && r.heat!.seats.some((s) => s.id === link.id || s.mate === link.id)) return void beginHeat();
   heat?.sync(r);
   if (heat && r.stage === 'hasil' && !race.finish[0]) {
-    // The others did not wait any longer.
-    heat = null;
-    app.go('bareng');
-    toast('Waktunya habis sebelum kamu sampai.');
+    // The others did not wait any longer. What was picked up on the way still counts.
+    const part = Math.min(0.99, Math.max(0, race.player.s / LENGTH));
+    finishHeat(part);
+    toast(part < 0.15 ? 'Waktunya habis sebelum kamu sampai.' : 'Waktunya habis. Jeruk dan XP-mu tetap masuk.', 4);
   }
   if (screen === 'menu' && app.tab === 'bareng') draw();
 }
@@ -358,6 +379,11 @@ async function beginHeat() {
   // Marks the race as begun, so that more news about it does not begin it again.
   heat = new Heatwave(link, r);
   const mine = heat;
+  mine.onMate = (here) => {
+    if (heat !== mine) return;
+    hud.share(race.duo, mine.mate!.name);
+    hud.hint(here ? `${mine.mate!.name} balik lagi. ${SHARE(mine.mate!.name)}` : `${mine.mate!.name} putus. Sekarang kamu kayuh dua sisi.`, 4);
+  };
   plan = null;
   document.querySelectorAll('dialog').forEach((d) => d.close());
   clearTimeout(sceneTimer);
@@ -365,18 +391,20 @@ async function beginHeat() {
   await build(race.setup.course, () => {
     if (heat !== mine) return;
     crew = mine.looks.slice(1);
-    stage.paint(lookOf(saved.look));
-    stage.setRace(race, null, crew);
-    begin(false);
+    // In a shared boat both people see the same one.
+    stage.paint(mine.mate ? mine.looks[0] : lookOf(saved.look));
+    stage.setRace(race, [], crew);
+    begin([]);
     if (link.room) mine.sync(link.room);
     link.send({ t: 'ready', no: mine.heat.no });
   });
 }
 
-function finishHeat() {
-  const r = report('bareng');
+function finishHeat(part = 1) {
+  const r = report('bareng', part);
   app.last = { no: heat!.heat.no, gain: finishRace(saved, r, Date.now()) };
   save();
+  stale();
   heat = null;
   app.go('bareng');
   if (app.last.gain.medals.length || app.last.gain.to.level > app.last.gain.from.level) sound.prize();
@@ -414,7 +442,7 @@ function handle(events: Event[]) {
       if (race.player.strokes === 7) hud.hint('');
       if (race.player.rhythm > 0.98 && once('irama')) hud.hint('Irama penuh! Sampanmu melaju paling kencang.', 2.6);
     } else if (e.type === 'meriam') {
-      if (heat && e.shot === 1) hud.hint(saved.races < 3 ? HOW() : '');
+      if (heat && e.shot === 1) hud.hint(heat.mate && race.duo ? SHARE(heat.mate.name) : saved.races < 3 ? HOW() : '');
       hud.count(String(4 - e.shot));
       sound.count(false);
     } else if (e.type === 'mulai') {
@@ -480,8 +508,25 @@ function handle(events: Event[]) {
   if (me.hold && me.held > 0.4) turned = true;
   if (!turned && me.s > 185) {
     turned = true;
-    if (saved.races < 4) hud.hint(touch ? 'Tahan satu sisi buat belok ke arah itu' : 'Tahan ← atau → buat belok ke arah itu', 4);
+    if (race.duo) {
+      if (saved.duos < 3) hud.hint(`Tahan buat belok ke ${race.duo < 0 ? 'kiri' : 'kanan'}. Belok ke ${race.duo < 0 ? 'kanan' : 'kiri'} bagian ${heat?.mate?.name}.`, 4);
+    } else if (saved.races < 4) hud.hint(touch ? 'Tahan satu sisi buat belok ke arah itu' : 'Tahan ← atau → buat belok ke arah itu', 4);
   }
+}
+
+/** The first one has arrived: says how much time is left for the others. */
+function hurry() {
+  const { closeAt } = heat!.heat;
+  if (!closeAt || race.finish[0]) return;
+  const left = Math.ceil((closeAt - link.now()) / 1000);
+  if (!called) {
+    called = 99;
+    if (left > 20) hud.hint(`Yang pertama sudah sampai. Sisa ${left} detik, kayuh terus!`, 4);
+  }
+  if (left > 5 || left < 1 || left >= called) return;
+  called = left;
+  hud.count(String(left));
+  sound.count(false);
 }
 
 /** How many people stand along the bank here, 0 to 1. */
@@ -523,9 +568,10 @@ function loop(now: number) {
   const events = race.take();
   heat?.report(events);
   heat?.remind();
+  if (heat && screen === 'balap') hurry();
   if (events.length || race.phase === 'jalan') handle(events);
   stage.frame(dt, mix);
-  if (screen === 'balap' && !resultAt) hud.update(race, stage.ghostAt);
+  if (screen === 'balap' && !resultAt) hud.update(race, stage.ghostsAt);
   const mood = MOODS[race.setup.weather];
   sound.around(race.player.u, screen === 'menu' ? 0 : people(race.player.s), mood.rain, mood.night);
   if (resultAt && now > resultAt) {
@@ -613,7 +659,8 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (screen !== 'balap' || paused) return;
   e.preventDefault();
-  const side: Side = e.clientX < innerWidth / 2 ? -1 : 1;
+  // In a shared boat the whole picture is the own side.
+  const side: Side = race.duo || (e.clientX < innerWidth / 2 ? -1 : 1);
   // A second finger on the same side is a new stroke.
   if (holds(side)) race.release(side);
   fingers.set(e.pointerId, { side, y: e.clientY, at: e.timeStamp, swept: false });
@@ -682,7 +729,7 @@ $('keluar').addEventListener('click', () => {
     link.leave();
     history.replaceState(null, '', '/');
     app.go('bareng');
-  } else app.go(plan?.mode === 'jelajah' ? 'jelajah' : 'balap');
+  } else app.go(plan?.mode === 'jelajah' ? 'jelajah' : plan?.group ? 'bareng' : 'balap');
 });
 $('profil').addEventListener('click', () => {
   sound.tap();
@@ -696,7 +743,7 @@ $('dompet').addEventListener('click', () => {
 });
 $('atur-tombol').addEventListener('click', () => {
   sound.tap();
-  settings(app, apply);
+  app.settings();
 });
 $('atur').addEventListener('close', () => draw());
 
@@ -715,29 +762,37 @@ async function poster() {
   if (blob) await handOver(blob, 'kayuh-kapuas.jpg', touch);
 }
 
-async function challenge(run: Outcome['run']): Promise<string> {
-  if (!(await askName())) return '';
-  const url = `${location.origin}/#t=${encodeRun({ ...run, name: saved.name })}`;
-  const text = `${saved.name} sampai ${COURSES[run.course].goal} dalam ${clock(run.time)}. Berani lawan?`;
-  if (touch && navigator.share) {
-    try {
-      await navigator.share({ title: 'Kayuh Kapuas', text, url });
-      return '';
-    } catch (error) {
-      if ((error as Error).name === 'AbortError') return '';
-    }
-  }
-  try {
-    await navigator.clipboard.writeText(`${text} ${url}`);
-    return 'Tautan tantangan disalin. Tempel di chat temanmu.';
-  } catch {
-    prompt('Salin tautan tantangan ini:', url);
-    return '';
-  }
+async function challenge(run: Outcome['run']) {
+  if (!(await askName())) return;
+  await sendLink(touch, `${saved.name} sampai ${COURSES[run.course].goal} dalam ${clock(run.time)}. Berani lawan?`, `${location.origin}/#t=${encodeRun({ ...run, name: saved.name })}`);
 }
 
-/** Links bring people to a challenge (#t=...) or to a room (/ABCD). Returns what went wrong. */
+/** Links bring people to a challenge (#t=...), a room (/ABCD), a group (/g/ABCDE), a kampung (#k=...) or their own progress (#p=...). Returns what went wrong. */
 function readAddress(): string {
+  const own = /^#p=([a-z-]{12,16})$/i.exec(location.hash)?.[1];
+  if (own) {
+    // The code should not stay in the address, where somebody could copy it by accident.
+    history.replaceState(null, '', '/');
+    void bring(app, own).then((ok) => {
+      if (!ok) return;
+      stage?.paint(lookOf(saved.look));
+      if (screen !== 'balap') app.go(app.tab);
+    });
+    return '';
+  }
+  const kampung = /^#k=(\d)$/.exec(location.hash)?.[1];
+  if (kampung && KAMPUNG[+kampung]) {
+    history.replaceState(null, '', '/');
+    inviteTo(+kampung);
+    showBoard(LEAGUE);
+    app.tab = 'juara';
+    return '';
+  }
+  const team = /^\/g\/([a-z]{5})\/?$/i.exec(location.pathname)?.[1];
+  if (team) {
+    openGroup(team.toUpperCase());
+    app.tab = 'bareng';
+  }
   const code = /^#t=([\w-]+)$/.exec(location.hash)?.[1];
   app.rival = code ? decodeRun(code) : null;
   if (code && !app.rival) return 'Tautan tantangannya terpotong. Minta temanmu kirim ulang.';
@@ -770,7 +825,10 @@ $('tirai').classList.add('ada');
 void document.fonts.ready.then(fit);
 new ResizeObserver(fit).observe(panel);
 addEventListener('resize', fit);
-addEventListener('online', () => void flush());
+addEventListener('online', () => {
+  void flush();
+  void sync();
+});
 
 // Let the panel appear before the river is built.
 requestAnimationFrame(() =>
@@ -803,7 +861,15 @@ requestAnimationFrame(() =>
       last = now;
       loop(now);
     });
-    setTimeout(() => void flush(), 2500);
+    void sync().then(() => {
+      if (screen !== 'menu') return;
+      if (app.tab !== 'sampan') stage.paint(lookOf(saved.look));
+      draw();
+    });
+    setTimeout(() => {
+      void flush();
+      void checkCup().then(chip);
+    }, 2500);
     if (import.meta.env.PROD) void navigator.serviceWorker?.register('/sw.js').catch(() => {});
     if (import.meta.env.DEV) Object.assign(window, { dev: { stage, sound, app, link, saved, save, LEVELS, start, get race() { return race; }, get heat() { return heat; }, get outcome() { return outcome; } } });
   }, 30),

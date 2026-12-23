@@ -88,9 +88,11 @@ export function makeBoat(s: number, d: number, power = 1, help = 0.4, kind = 0):
   };
 }
 
-/** One stroke of the paddle. Returns how well it was timed. */
-export function stroke(b: Boat, side: Side): Timing {
-  const t = b.since;
+/**
+ * One stroke of the paddle. Returns how well it was timed. A stroke from another device arrives late:
+ * `t` is then the time that really lay between it and the one before, `ago` how long the newest stroke is past.
+ */
+export function stroke(b: Boat, side: Side, t = b.since, ago = 0): Timing {
   const timing: Timing = t < WINDOW.from ? 'awal' : t <= WINDOW.to ? 'pas' : 'telat';
   // While one side steers, the other side may paddle on its own.
   const alternates = side !== b.last || b.hold === -side;
@@ -102,7 +104,7 @@ export function stroke(b: Boat, side: Side): Timing {
   if (b.hold === -side) b.r += b.hold * 0.09;
   b.last = side;
   b.timing = timing;
-  b.since = 0;
+  b.since = ago;
   b.strokes++;
   if (timing === 'pas') {
     b.clean++;

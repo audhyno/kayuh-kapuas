@@ -3,8 +3,11 @@ import { choice, fill, h, icon, toast } from '../dom.ts';
 import { lookOf } from '../online.ts';
 import { BOAT_LEVEL, MEDALS, levelOf } from '../progress.ts';
 import { KINDS } from '../sim/boat.ts';
+import { FESTS, FEST_RACES, festOf, nextFest, type FestKey } from '../sim/events.ts';
 import { save, saved } from '../store.ts';
+import { spanText } from '../text.ts';
 import { HATS, LIVERIES, TRAILS } from '../world/sampan.ts';
+import { pickFest } from './home.ts';
 
 type Shelf = 'perahu' | 'corak' | 'topi' | 'jejak' | 'lencana';
 let shelf: Shelf = 'corak';
@@ -51,6 +54,7 @@ export function garage(app: App, box: HTMLElement) {
   const has = saved[owned].includes(now);
   const item = list[now];
   const lack = item.price - saved.wallet;
+  const fest = festKey(item);
   fill(box, tabs,
     h('div.barang', { role: 'group', 'aria-label': shelf }, ...list.map((x, i) => {
       const mine = saved[owned].includes(i);
@@ -63,9 +67,9 @@ export function garage(app: App, box: HTMLElement) {
         }
         app.sound.tap();
         app.refresh();
-      } }, shelf === 'corak' ? boatIcon(i) : shelf === 'jejak' ? h('span.titik', null, ...(TRAILS[i].colors.length ? TRAILS[i].colors : ['#fff3d2', '#dfe9da']).map((c) => h('i', { style: { background: c } }))) : null, h('b', null, x.name), mine ? (saved.look[place] === i ? h('small', null, 'dipakai') : null) : h('small.harga', null, icon('jeruk'), String(x.price)));
+      } }, shelf === 'corak' ? boatIcon(i) : shelf === 'jejak' ? h('span.titik', null, ...(TRAILS[i].colors.length ? TRAILS[i].colors : ['#fff3d2', '#dfe9da']).map((c) => h('i', { style: { background: c } }))) : null, h('b', null, x.name), mine ? (saved.look[place] === i ? h('small', null, 'dipakai') : null) : festKey(x) ? h('small.harga', null, icon('acara'), 'Acara') : h('small.harga', null, icon('jeruk'), String(x.price)));
     })),
-    has ? null : h('button.utama', { type: 'button', disabled: lack > 0, onclick: () => {
+    has ? null : fest ? feast(app, fest) : h('button.utama', { type: 'button', disabled: lack > 0, onclick: () => {
       if (saved.wallet < item.price) return;
       const look: typeof saved.look = [...saved.look];
       look[place] = now;
@@ -74,6 +78,20 @@ export function garage(app: App, box: HTMLElement) {
       toast(`${item.name} sekarang punyamu.`);
       app.refresh();
     } }, lack > 0 ? `Kurang ${lack} jeruk` : `Beli ${item.name}, ${item.price} jeruk`));
+}
+
+const festKey = (x: object) => ('fest' in x ? (x.fest as FestKey) : null);
+
+/** Some coats are not for sale: they are earned in the days of a feast. */
+function feast(app: App, key: FestKey) {
+  const now = Date.now();
+  if (festOf(now)?.key === key) return h('button.utama', { type: 'button', onclick: () => {
+    pickFest();
+    app.sound.tap();
+    app.go('balap');
+  } }, `Ikut ${FESTS[key].name}`);
+  const f = nextFest(key, now);
+  return h('p.jelas', null, `Corak ini tidak dijual. Sampai finis ${FEST_RACES} kali di acara ${FESTS[key].name}${f ? `, ${spanText(f.from, f.to)}` : ', tanggalnya menyusul'}.`);
 }
 
 function boats(app: App) {

@@ -1,5 +1,7 @@
+import type { League } from './league.ts';
 import type { Line, Placing } from './sim/boards.ts';
 import type { RoomView } from './sim/lobby.ts';
+import type { Earned } from '../server/league.ts';
 import type { Entry } from '../server/scores.ts';
 import { save, saved } from './store.ts';
 
@@ -14,7 +16,7 @@ export class NetError extends Error {
   }
 }
 
-async function ask<T>(path: string, data?: unknown): Promise<T> {
+export async function ask<T>(path: string, data?: unknown): Promise<T> {
   let answer: Response;
   try {
     answer = await fetch(`/api/${path}`, { ...(data ? { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } } : {}), signal: AbortSignal.timeout(15000) });
@@ -27,6 +29,8 @@ async function ask<T>(path: string, data?: unknown): Promise<T> {
 }
 
 let id: Promise<string> | null = null;
+/** Another player took over this browser: the id has to be worked out again. */
+export const newId = () => (id = null);
 /** The public id that belongs to this browser's secret. */
 export const myId = () =>
   (id ??= crypto.subtle
@@ -49,8 +53,26 @@ export async function board(name: string): Promise<Board> {
 }
 export const ghost = (name: string, who: string) => ask<{ run: string; look: number[]; name: string }>(`bayangan?p=${encodeURIComponent(name)}&id=${who}`);
 
-export type Sent = { time: number; places: Placing[] };
-const send = (e: Entry) => ask<Sent>('skor', { ...e, secret: saved.secret, name: saved.name, look: saved.look });
+export interface Shade {
+  id: string;
+  run: string;
+  look: number[];
+  name: string;
+}
+/** A handful of people to race against, close to the own time. */
+export const ghosts = async (name: string) => (await ask<{ list: Shade[] }>(`bayangan?p=${encodeURIComponent(name)}&me=${await myId()}`)).list;
+export const league = async (k: number | null) => ask<League>(`liga?me=${await myId()}${k === null ? '' : `&k=${k}`}`);
+export interface Group {
+  code: string;
+  name: string;
+  /** Winner of last week. */
+  last?: { name: string; time: number; total: number } | null;
+}
+export const group = (code: string) => ask<Group>(`grup?k=${encodeURIComponent(code)}`);
+export const makeGroup = (name: string) => ask<Group>('grup', { name });
+
+export type Sent = { time: number; places: Placing[]; league: Earned | null };
+const send = (e: Entry) => ask<Sent>('skor', { ...e, secret: saved.secret, name: saved.name, look: saved.look, kampung: saved.kampung });
 
 /** Sends a race to the leaderboard. Without a connection it waits in this browser for the next time. */
 export async function submit(e: Entry): Promise<Sent> {
@@ -86,6 +108,8 @@ export async function flush() {
 type Hooks = {
   room: () => void;
   pos: (list: number[][]) => void;
+  /** Something that the other person in the boat did, and when. */
+  beat: (no: number, deed: number, time: number) => void;
   say: (id: string, phrase: number) => void;
   /** The room is gone, or could not be entered. */
   out: (text: string) => void;
@@ -131,14 +155,14 @@ export class Link {
     return Date.now() + this.offset;
   }
 
-  enter(how: { t: 'make' | 'quick' } | { t: 'join'; code: string }) {
+  enter(how: { t: 'make'; duo?: boolean } | { t: 'quick' } | { t: 'join'; code: string }) {
     this.leave();
     this.best = Infinity;
     this.open(how);
   }
 
   private hello(how: object) {
-    return JSON.stringify({ v: SIM, name: saved.name, look: saved.look, ...how });
+    return JSON.stringify({ v: SIM, name: saved.name, look: saved.look, who: saved.secret, kampung: saved.kampung, ...how });
   }
 
   private open(how?: object) {
@@ -185,6 +209,7 @@ export class Link {
         if (this.best === Infinity) this.offset = m.now - Date.now();
         this.hooks.room();
       } else if (m.t === 'pos') this.hooks.pos(m.d);
+      else if (m.t === 'beat') this.hooks.beat(m.no, m.k, m.w);
       else if (m.t === 'say') this.hooks.say(m.id, m.k);
       else if (m.t === 'out' || (m.t === 'error' && m.entry && !(m.later && this.room))) {
         this.drop(s);

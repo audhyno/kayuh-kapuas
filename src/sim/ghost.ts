@@ -20,7 +20,7 @@ const ALONG = 0.05;
 const ACROSS: Record<number, number> = { 1: 0.25, 2: 0.45, 3: 0.45 };
 const MAX_POINTS = 1200;
 
-export const cleanName = (raw: string) => [...raw.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, NAME_MAX).join('');
+export const cleanName = (raw: string, most = NAME_MAX) => [...raw.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, most).join('').trim();
 
 function checksum(bytes: Uint8Array): number {
   let a = 7;

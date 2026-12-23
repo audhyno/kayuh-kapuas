@@ -31,7 +31,19 @@ export const official = (s: Setup) => s.weather === COURSES[s.course].weather &&
 export const dailyBoard = (day: string) => `h:${day}`;
 export const courseBoard = (course: number) => `r${course}`;
 export const weekBoard = (course: number, now: number) => `r${course}:${weekOf(now)}`;
-export const isBoard = (text: string) => /^(h:\d{4}-\d\d-\d\d|r\d(:\d{4}-\d\d-\d\d)?)$/.test(text);
+export const isBoard = (text: string) => /^(h:\d{4}-\d\d-\d\d|r\d(:\d{4}-\d\d-\d\d)?|g:[A-Z]{5}:\d{4}-\d\d-\d\d|e:[a-z-]{4,30}-\d{4})$/.test(text);
+
+/* ---------- Groups ---------- */
+
+export const isGroup = (code: string) => /^[A-Z]{5}$/.test(code);
+/** A group races somewhere else every week. Two computers join in, the rest are ghosts of the group. */
+export function groupRace(code: string, week: string): Setup {
+  const n = Math.round(Date.parse(`${week}T00:00:00Z`) / 6048e5);
+  const own = [...code].reduce((a, c) => (a * 23 + c.charCodeAt(0)) % 900001, 3);
+  const rnd = random(own + n * 7919);
+  return setup({ course: (own + n) % COURSES.length, weather: Math.floor(rnd() * 4), level: 1, seed: 1 + Math.floor(rnd() * 9e5), layout: 1 + Math.floor(rnd() * 5000), rivals: 2 });
+}
+export const groupBoard = (code: string, week: string) => `g:${code}:${week}`;
 
 /** One line of a leaderboard. */
 export interface Line {

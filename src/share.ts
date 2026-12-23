@@ -1,3 +1,4 @@
+import { toast } from './dom.ts';
 import { clock } from './text.ts';
 
 /** Prints the picture of the finish with the result under it, sized for a phone screen. */
@@ -73,6 +74,23 @@ export async function makePoster(picture: HTMLCanvasElement, lines: { title: str
 }
 
 export const POSTER_PICTURE = { width: 1008, height: 930 };
+
+/** Sends a link: with the share sheet on a phone, otherwise by way of the clipboard. */
+export async function sendLink(touch: boolean, text: string, url: string) {
+  if (touch && navigator.share) {
+    try {
+      return await navigator.share({ title: 'Kayuh Kapuas', text, url });
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    toast('Tautan disalin. Tempel di chat temanmu.');
+  } catch {
+    prompt('Salin tautan ini:', url);
+  }
+}
 
 /** On a phone a picture goes to the share sheet, from where it can also be saved. */
 export async function handOver(blob: Blob, name: string, touch: boolean) {

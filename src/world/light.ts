@@ -50,6 +50,13 @@ const MALAM: Hour[] = [
   { at: 1.12, elevation: 23, top: '#081536', mid: '#1a3360', low: '#494f85', glow: '#7d78ab', sun: '#cbd8ff', strength: 1.6, above: '#5c72b4', below: '#463850', ambient: 1.85, haze: 0.0036, dusk: 1 },
 ];
 
+/** The sun stands straight above the equator: hard light, and shadows that hide under their things. */
+const TERIK: Hour[] = [
+  { at: 0, elevation: 79, top: '#1784b4', mid: '#74c8d8', low: '#e4f2dc', glow: '#fff6d2', sun: '#fffbe6', strength: 3.9, above: '#b8e2ea', below: '#a88b58', ambient: 1.7, haze: 0.0028, dusk: 0 },
+  { at: 1, elevation: 87, top: '#107db2', mid: '#62c0d6', low: '#e0f1de', glow: '#fff8dc', sun: '#fffdf0', strength: 4.1, above: '#b4e2ec', below: '#ac8f5a', ambient: 1.7, haze: 0.0026, dusk: 0 },
+  { at: 1.12, elevation: 87.5, top: '#107db2', mid: '#62c0d6', low: '#e0f1de', glow: '#fff8dc', sun: '#fffdf0', strength: 4.1, above: '#b4e2ec', below: '#ac8f5a', ambient: 1.7, haze: 0.0026, dusk: 0 },
+];
+
 /** `side`: how far the sun or moon stands from the last straight. `poster`: hour, side and height of it behind the title. */
 interface Mood {
   hours: Hour[];
@@ -64,6 +71,7 @@ export const MOODS: Mood[] = [
   { hours: PAGI, side: 0.5, poster: { hour: 0.12, side: -0.16, lift: 3 }, night: 0, rain: 0 },
   { hours: HUJAN, side: 0.3, poster: { hour: 0.3, side: 0.5, lift: 0 }, night: 0, rain: 1 },
   { hours: MALAM, side: 0.16, poster: { hour: 0.2, side: -0.17, lift: -2 }, night: 1, rain: 0 },
+  { hours: TERIK, side: 0.1, poster: { hour: 0.4, side: -0.1, lift: 0 }, night: 0, rain: 0 },
 ];
 
 const color = (v = '#000') => ({ value: new THREE.Color(v) });

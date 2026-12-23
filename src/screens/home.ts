@@ -2,21 +2,34 @@ import type { App, Plan } from '../app.ts';
 import { choice, fill, h, icon } from '../dom.ts';
 import { mapOf } from '../shapes.ts';
 import { daily, dayOf, untilTomorrow } from '../sim/boards.ts';
-import { COURSES, WEATHERS } from '../sim/courses.ts';
+import { COMMON, COURSES } from '../sim/courses.ts';
+import { FEST_RACES, festOf, festRace, type Fest } from '../sim/events.ts';
 import { LEVELS } from '../sim/race.ts';
 import { bestToday, save, saved } from '../store.ts';
-import { clock } from '../text.ts';
+import { clock, dayText } from '../text.ts';
+import { LIVERIES, festCoat } from '../world/sampan.ts';
+import { boatIcon } from './garage.ts';
 
-export const SKIES = ['senja', 'pagi', 'hujan', 'malam'] as const;
-export const SKY_NAMES = ['Senja', 'Pagi berkabut', 'Hujan', 'Malam'];
+export const SKIES = ['senja', 'pagi', 'hujan', 'malam', 'terik'] as const;
+export const SKY_NAMES = ['Senja', 'Pagi berkabut', 'Hujan', 'Malam', 'Matahari di atas kepala'];
 /** The same as a choice, on small buttons. */
-export const skies = (weathers: number) => Array.from({ length: weathers }, (_, value) => ({ value, title: SKY_NAMES[value], face: [icon(SKIES[value]), ['Senja', 'Pagi', 'Hujan', 'Malam'][value]] }));
+export const skies = () => Array.from({ length: COMMON }, (_, value) => ({ value, title: SKY_NAMES[value], face: [icon(SKIES[value]), ['Senja', 'Pagi', 'Hujan', 'Malam'][value]] }));
 
-/** -1 is the race of the day. */
+const DAY = -1;
+const FEST = -2;
+const raced = (f: Fest) => Math.min(FEST_RACES, saved.fests[f.id] ?? 0);
+/** Place in COURSES, the race of the day or the feast. A feast comes first until its coat is earned. */
 let picked = saved.course;
+{
+  const f = festOf(Date.now());
+  if (f && saved.races && !saved.coats.includes(festCoat(f.key))) picked = FEST;
+}
+export const pickFest = () => (picked = FEST);
 
 export function planOf(): Plan {
-  if (picked < 0) {
+  const fest = festOf(Date.now());
+  if (picked === FEST && fest) return { mode: 'acara', fest, setup: { ...festRace(fest), kind: saved.look[3] } };
+  if (picked === DAY) {
     const day = dayOf(Date.now());
     return { mode: 'hari', day, setup: { ...daily(day), kind: saved.look[3] } };
   }
@@ -27,6 +40,18 @@ const left = () => {
   const m = Math.ceil(untilTomorrow(Date.now()) / 60000);
   return m >= 60 ? `${Math.floor(m / 60)} jam ${m % 60} menit lagi` : `${m} menit lagi`;
 };
+
+const daysLeft = (f: Fest) => {
+  const n = Math.round((Date.parse(f.to) - Date.parse(dayOf(Date.now()))) / 864e5);
+  return n > 0 ? `${n} hari lagi` : 'hari terakhir';
+};
+function festCard(app: App, f: Fest): HTMLElement {
+  const coat = festCoat(f.key);
+  return h('button.rute.pesta', { type: 'button', 'aria-pressed': String(picked === FEST), 'data-i': String(FEST), onclick: () => choose(app, FEST) },
+    mapOf(f.course),
+    h('span.teks', null, h('b', null, f.name), h('small', null, `${COURSES[f.course].name}, ${daysLeft(f)}`),
+      h('span.catat', null, boatIcon(coat), h('em', null, saved.coats.includes(coat) ? 'Corak didapat' : `${raced(f)}/${FEST_RACES}`))));
+}
 
 function card(app: App, i: number): HTMLElement {
   const today = daily(dayOf(Date.now()));
@@ -52,17 +77,20 @@ function choose(app: App, i: number) {
 
 export function home(app: App, box: HTMLElement) {
   if (app.rival) return challenge(app, box);
-  const cards = h('div.rute-rute', { role: 'group', 'aria-label': 'Rute' }, ...[-1, 0, 1, 2].map((i) => card(app, i)));
+  const fest = festOf(Date.now());
+  if (picked === FEST && !fest) picked = saved.course;
+  const cards = h('div.rute-rute', { role: 'group', 'aria-label': 'Rute' }, fest && festCard(app, fest), ...[DAY, 0, 1, 2].map((i) => card(app, i)));
   const plan = planOf();
   const { course = 0, weather = 0, level = 0 } = plan.setup;
   app.scene(course, weather);
   fill(box,
     cards,
-    picked < 0
+    picked === FEST ? h('p.jelas', null, `${fest!.line} `, saved.coats.includes(festCoat(fest!.key)) ? `Papan juaranya dibuka sampai ${dayText(fest!.to)}.` : `Finis ${FEST_RACES} kali sampai ${dayText(fest!.to)}, corak ${LIVERIES[festCoat(fest!.key)].name} jadi milikmu.`)
+      : picked === DAY
       ? h('p.jelas', null, `Semua orang balapan di sungai yang sama hari ini: ${SKY_NAMES[weather].toLowerCase()}, lawan ${LEVELS[level].name}. Waktu terbaikmu masuk papan juara.`)
       : h('div.setelan', null,
           choice('Lawan', 'pilah', LEVELS.map((l, value) => ({ value, face: [l.name] })), saved.level, (v) => (save({ level: v }), app.sound.tap(), app.refresh())),
-          choice('Cuaca', 'pilah.cuaca', skies(WEATHERS.length), saved.weather[picked], (v) => {
+          choice('Cuaca', 'pilah.cuaca', skies(), saved.weather[picked], (v) => {
             const all = [...saved.weather];
             all[picked] = v;
             save({ weather: all });
