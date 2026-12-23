@@ -191,7 +191,7 @@ export function attach(server: Server | null, store: Store, { hold = () => {}, s
   function pass(s: Link, m: any) {
     const h = halls.get(s.code!);
     const heat = h?.room.heat;
-    if (!h || !heat || m.no !== heat.no || !Number.isInteger(m.k) || m.k < 1 || m.k > 6 || typeof m.w !== 'number' || !Number.isFinite(m.w)) return;
+    if (!h || !heat || m.no !== heat.no || !Number.isInteger(m.k) || m.k < 1 || m.k > 7 || typeof m.w !== 'number' || !Number.isFinite(m.w)) return;
     const seat = heat.seats.find((x) => x.mate && (x.id === s.id || x.mate === s.id));
     if (!seat) return;
     const id = seat.id === s.id ? seat.mate! : seat.id!;

@@ -52,7 +52,7 @@ export function decodeLog(text: string): number[] | null {
       continue;
     }
     const deed = v % 8;
-    if (deed < 1 || deed > 6) return null;
+    if (deed < 1 || deed > 7) return null;
     tick += Math.floor(v / 8);
     log.push(tick, deed);
     v = 0;

@@ -17,6 +17,9 @@ export class Hud {
   private readonly seen = new Map<string, string | number>();
   private placeTimer = 0;
   private hintTimer = 0;
+  /** Where the boat last made headway, and until when the way out is offered. */
+  private headway = { s: 0, time: 0 };
+  private offer = 0;
   private readonly pips = [...$('tenaga').children] as HTMLElement[];
 
   constructor() {
@@ -65,6 +68,8 @@ export class Hud {
     $('hitung').textContent = '';
     $('seru').textContent = '';
     this.hint('');
+    this.headway = { s: 0, time: 6 };
+    this.offer = 0;
   }
 
   /** Two people in the boat: whose side is which. Without names both sides are the player's. */
@@ -98,6 +103,7 @@ export class Hud {
     });
     this.paddles(me, race.phase === 'jalan');
     this.energy(me);
+    this.wedged(race);
     if (this.changed('jeruk', race.oranges)) $('jeruk').textContent = String(race.oranges);
     const lit = Math.round(me.rhythm * GILLS);
     if (this.changed('irama', lit)) {
@@ -106,6 +112,16 @@ export class Hud {
       meter.classList.toggle('penuh', lit === GILLS);
       meter.setAttribute('aria-valuenow', String(lit * 20));
     }
+  }
+
+  /** Offers a way back to the middle as soon as the boat hangs somewhere. */
+  private wedged(race: Race) {
+    const me = race.player;
+    const { time } = race;
+    if ((me.s > this.headway.s + 3 && !race.astray) || me.s < this.headway.s - 12) this.headway = { s: me.s, time: Math.max(6, time) };
+    if (race.rescue && (me.stuck > 0.7 || me.trap > 1 || time - this.headway.time > 2)) this.offer = time + 1.4;
+    const on = race.rescue && time < this.offer;
+    if (this.changed('bebas', on ? 1 : 0)) $('bebas').classList.toggle('ada', on);
   }
 
   private energy(me: Boat) {

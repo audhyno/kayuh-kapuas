@@ -59,7 +59,8 @@ function always(rnd: () => number): Obstacle[] {
   for (const m of moored(rnd)) {
     const c = slice(m.s);
     const d = m.side * ((m.side < 0 ? c.left : c.right) - 0.72);
-    if (taken.some((o) => Math.sign(o.d) === m.side && Math.abs(o.s - m.s) < o.long + 5)) continue;
+    // Nor so near to a bigger one that a sampan would just fit in between and not get out.
+    if (taken.some((o) => Math.sign(o.d) === m.side && Math.abs(o.s - m.s) < o.long + 13)) continue;
     list.push({ ...BASE, kind: 'tambat', s: m.s, d, turn: m.turn, long: 2.5, wide: 0.42, aside: true, seed: rnd() });
   }
   return list;

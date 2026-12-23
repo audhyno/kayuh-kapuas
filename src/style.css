@@ -416,6 +416,11 @@ button.setoran { justify-content: start; min-height: 48px; padding: 11px 12px 5p
 .gas.melaju .tenaga i { --sari: var(--tinta); background-color: rgb(15 58 49 / 0.25); }
 .gas.melaju .irama svg.nyala { fill: var(--tinta); }
 .gas:active { scale: 0.95; }
+/* Only there while the boat hangs somewhere. */
+.bebas { position: absolute; left: 50%; bottom: calc(var(--dasar) + 138px); translate: -50% 0; display: flex; align-items: center; gap: 9px; min-height: 52px; padding: 8px 18px 5px 14px; background: var(--kuning); box-shadow: inset 0 0 0 2.5px var(--tinta); font-weight: 750; font-size: 1.3rem; line-height: 1; white-space: nowrap; touch-action: none; visibility: hidden; opacity: 0; scale: 0.9; transition: opacity 0.12s, scale 0.12s, visibility 0.12s; }
+.bebas.ada { pointer-events: auto; visibility: visible; opacity: 1; scale: 1; }
+.bebas:active { scale: 0.95; }
+.bebas svg { width: 27px; height: 27px; margin-top: -3px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: square; }
 /* Rhythm is shown as the gills of the corak insang weave: they open from the middle outwards. */
 .irama { display: flex; align-items: center; gap: 3px; }
 .irama svg { width: 14px; height: 32px; fill: rgb(255 243 210 / 0.24); transition: fill 0.18s; }
@@ -529,6 +534,7 @@ button.setoran { justify-content: start; min-height: 48px; padding: 11px 12px 5p
 @media (pointer: coarse) and (orientation: landscape) {
   .dayung { justify-content: flex-start; gap: 14px; }
   .dayung .gas { margin-left: auto; }
+  .bebas { bottom: calc(var(--dasar) + 44px); }
 }
 
 @media (prefers-reduced-motion: reduce) {

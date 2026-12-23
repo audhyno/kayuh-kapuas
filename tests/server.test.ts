@@ -28,6 +28,8 @@ before(async () => {
   for (let i = 0; i < 2; i++) {
     const all = routes(store);
     const s = http.createServer((q, r) => void all[new URL(q.url!, 'http://x').pathname]?.(q, r));
+    // Racing keeps this thread busy for seconds; a connection that is closed meanwhile would break the next request.
+    s.keepAliveTimeout = 60_000;
     attach(s, store, { beat: 300 });
     await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
     servers.push(s);
@@ -405,8 +407,9 @@ test('strokes of two people in one boat reach each other across servers', async 
   await a.until((p) => p.got.some((m) => m.t === 'beat' && m.k === 2 && m.w === 1.25), 'a stroke');
   a.send({ t: 'beat', no, k: 9, w: 1 });
   a.send({ t: 'beat', no, k: 1, w: 1.8 });
-  await b.until((p) => p.got.some((m) => m.t === 'beat'), 'an answer');
-  assert.deepEqual(b.got.filter((m) => m.t === 'beat').map((m) => m.k), [1]);
+  a.send({ t: 'beat', no, k: 7, w: 2 });
+  await b.until((p) => p.got.filter((m) => m.t === 'beat').length > 1, 'an answer');
+  assert.deepEqual(b.got.filter((m) => m.t === 'beat').map((m) => m.k), [1, 7]);
   a.s.close();
   b.s.close();
 });

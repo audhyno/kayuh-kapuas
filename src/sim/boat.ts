@@ -73,6 +73,11 @@ export interface Boat {
   draft: number;
   /** Seconds in a row spent touching something. */
   stuck: number;
+  /** The same, but only for banks and what is moored there. It fades slowly, so bumping into the same corner again and again adds up. `way`: the side that leads out. */
+  trap: number;
+  way: number;
+  /** Seconds since such a touch: a boat that keeps pushing bounces a little every time. */
+  rub: number;
 }
 
 export function makeBoat(s: number, d: number, power = 1, help = 0.4, kind = 0): Boat {
@@ -84,7 +89,7 @@ export function makeBoat(s: number, d: number, power = 1, help = 0.4, kind = 0):
     h: c.h,
     u: 0, v: 0, r: 0, s, d,
     since: 9, last: 1, timing: 'telat', rhythm: 0,
-    hold: 0, held: 0, dazed: 0, power, help, tangled: 0, strokes: 0, clean: 0, anchor: 0, energy: 0, gas: 0, draft: 0, stuck: 0,
+    hold: 0, held: 0, dazed: 0, power, help, tangled: 0, strokes: 0, clean: 0, anchor: 0, energy: 0, gas: 0, draft: 0, stuck: 0, trap: 0, way: 0, rub: 9,
   };
 }
 
@@ -133,7 +138,9 @@ export function move(b: Boat, dt: number) {
   const river = slice(b.s);
   const steering = b.hold !== 0 && b.held > HOLD;
   // Someone who is wedged in somewhere gets turned back along the river.
-  let turn = -2.6 * b.r + wrap(river.h - b.h) * (b.help + Math.min(2.4, Math.max(0, b.stuck - 0.5) * 2));
+  const off = wrap(river.h - b.h);
+  // The same for someone who faces the wrong way: nobody paddles back on purpose for long.
+  let turn = -2.6 * b.r + off * (b.help + Math.min(2.4, Math.max(0, Math.max(b.stuck, b.trap) - 0.5) * 2) + (Math.abs(off) > 1.6 && !b.anchor ? 1.4 : 0));
   // It always comes to rest pointing at the other bank, so the far side of the river stays in view.
   if (b.anchor) turn += (wrap(river.h + (b.d > 0 ? -1 : 1) * (b.anchor > 0.25 ? 1.25 : 1.8) - b.h) * 1.9 - b.r) * Math.min(1, b.anchor * 4);
   if (steering) turn += b.hold * (0.55 + 0.115 * Math.min(b.u, 10)) * KINDS[b.kind].turn;

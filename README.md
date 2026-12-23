@@ -30,6 +30,7 @@ Main di **https://kayuh-kapuas.vercel.app**
 | Mengayuh | `←` dan `→` bergantian (atau `A` dan `D`) | ketuk kiri dan kanan layar bergantian |
 | Belok | tahan satu sisi | tahan satu sisi |
 | Gas | `Spasi`, `↑`, atau `W` | tombol Gas, atau usap ke atas |
+| Kembali ke tengah sungai (kalau nyangkut) | `T` | tombol Ke tengah, muncul saat sampan nyangkut |
 | Jeda | `P` atau `Esc` | tombol jeda |
 | Ulang | `R` | tombol jeda, lalu Ulang |
 | Suara | `M` | Pengaturan |

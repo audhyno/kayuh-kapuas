@@ -472,6 +472,10 @@ function handle(events: Event[]) {
       buzz(30);
       hud.cheer(SHOUTS[Math.floor(Math.random() * SHOUTS.length)]);
       hud.hint('');
+    } else if (e.type === 'bebas') {
+      sound.rescue();
+      buzz(30);
+      hud.cheer('Ke tengah!');
     } else if (e.type === 'nyaris') {
       sound.whoosh();
       hud.cheer('Nyaris!');
@@ -634,6 +638,8 @@ addEventListener('keydown', (e) => {
   } else if (BURST.has(e.code)) {
     e.preventDefault();
     if (!e.repeat && !paused) race.gas();
+  } else if (e.code === 'KeyT') {
+    if (!e.repeat && !paused) free();
   } else if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat && !paused) {
     e.preventDefault();
     pause(true);
@@ -683,6 +689,15 @@ addEventListener('pointermove', (e) => {
     race.gas();
   }
 });
+/** Back to the middle of the river, for a boat that hangs somewhere. */
+function free() {
+  if (race.phase !== 'jalan' || race.free()) return;
+  hud.hint(race.player.u < 3 ? 'Tunggu sebentar, baru bisa lagi' : 'Ini buat sampan yang nyangkut atau hampir berhenti', 2.6);
+}
+$('bebas').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (screen === 'balap' && !paused) free();
+});
 $('gas').addEventListener('pointerdown', (e) => {
   e.preventDefault();
   if (screen === 'balap' && !paused) race.gas();
@@ -717,6 +732,10 @@ $('lanjut').addEventListener('click', () => pause(false));
 $('jeda').addEventListener('cancel', (e) => {
   e.preventDefault();
   pause(false);
+});
+$('tengah').addEventListener('click', () => {
+  pause(false);
+  free();
 });
 $('ulang').addEventListener('click', () => {
   pause(false);
@@ -816,6 +835,7 @@ function fail(text: string) {
 }
 
 $('ajak').textContent = touch ? 'Gas' : 'Spasi: gas';
+$('bebas-kata').textContent = touch ? 'Ke tengah' : 'T: ke tengah';
 apply();
 const wrong = readAddress();
 document.body.dataset.tab = app.tab;

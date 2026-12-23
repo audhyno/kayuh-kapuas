@@ -77,8 +77,11 @@ export interface News {
 export const tally = () => ({ bumps: 0, near: 0, gas: 0, drinks: 0, canal: 0, passed: 0, streak: 0, best: 0, draft: 0, weeds: 0 });
 
 /** What the player did at which step. Together with the setup it repeats the whole race. */
-export type Deed = 1 | 2 | 3 | 4 | 5 | 6;
-const DEED = { press: { [-1]: 1, 1: 2 }, release: { [-1]: 3, 1: 4 }, gas: 5, let: 6 } as const;
+export type Deed = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+const DEED = { press: { [-1]: 1, 1: 2 }, release: { [-1]: 3, 1: 4 }, gas: 5, let: 6, free: 7 } as const;
+/** Seconds between two rescues, and the speed below which somebody may need one. */
+const AGAIN = 4;
+const SLOW = 4;
 
 /** Places on the starting line, in rows when there is no room for everyone side by side. */
 export function grid(i: number, count: number): { s: number; d: number } {
@@ -105,6 +108,8 @@ export type Event =
   | { type: 'jeruk'; index: number }
   | { type: 'buaya'; index: number }
   | { type: 'gas'; boat: number }
+  /** Back in the middle of the river; `x` and `z` is where the boat was. */
+  | { type: 'bebas'; x: number; z: number }
   | { type: 'nyaris'; with: Obstacle['kind'] }
   | { type: 'parit' }
   | { type: 'tempat'; index: number }
@@ -147,6 +152,7 @@ export class Race {
   private truth: News | null = null;
 
   private held = new Set<Side>();
+  private freed = 0;
   private place = 0;
   private shots = 0;
   private rankSince = 0;
@@ -233,6 +239,7 @@ export class Race {
   /** What the other person in the boat did, and when. It arrives a moment later, but counts from when it was done. */
   partner(deed: Deed, time: number) {
     if (!this.duo) return;
+    if (deed === DEED.free) return this.phase === 'jalan' ? this.recenter() : undefined;
     const side = -this.duo as Side;
     if (deed <= 2) {
       if (this.held.has(side)) return;
@@ -259,6 +266,8 @@ export class Race {
 
   /** Where the captain's device sees the shared boat. */
   correct(news: News) {
+    // Right after a rescue there is still news from before it.
+    if (this.freed && news.time < this.freed + 0.4) return;
     if (!this.truth || news.time >= this.truth.time) this.truth = news;
   }
 
@@ -268,6 +277,66 @@ export class Race {
     this.note(DEED.gas);
     this.tally.gas++;
     this.events.push({ type: 'gas', boat: 0 });
+    return true;
+  }
+
+  /**
+   * Puts a boat that is wedged in somewhere back into open water in the middle of the river. Only for those who
+   * hardly move or face the wrong way, and it costs speed, so it is never a way to be faster.
+   */
+  free(): boolean {
+    if (!this.rescue) return false;
+    this.note(DEED.free);
+    this.recenter();
+    return true;
+  }
+
+  /** Whether `free` would do something now. */
+  get rescue(): boolean {
+    return this.phase === 'jalan' && this.time >= this.freed + AGAIN && (this.player.u < SLOW || this.astray);
+  }
+
+  /** The bow points at a bank or back to the start. */
+  get astray(): boolean {
+    const b = this.player;
+    return Math.abs(wrap(slice(b.s).h - b.h)) > 1.2;
+  }
+
+  private recenter() {
+    const b = this.player;
+    this.events.push({ type: 'bebas', x: b.x, z: b.z });
+    const { s, d } = this.haven(b);
+    const w = at(s, d);
+    Object.assign(b, { x: w.x, z: w.z, h: w.h, s, d, u: 0, v: 0, r: 0, stuck: 0, trap: 0, way: 0, dazed: 0, tangled: 0, rhythm: 0 });
+    this.freed = this.time;
+    this.brush = null;
+    this.truth = null;
+  }
+
+  /** Open water as near to the middle as possible, here or a little further back. */
+  private haven(b: Boat): { s: number; d: number } {
+    for (let back = 0; back <= 48; back += 4) {
+      for (let k = 0; k < 17; k++) {
+        const d = Math.ceil(k / 2) * 1.5 * (k % 2 ? 1 : -1);
+        if (this.open(b.s - back, d)) return { s: b.s - back, d };
+      }
+    }
+    return { s: b.s, d: 0 };
+  }
+
+  /** Whether a boat can lie here, and drift on for a few seconds, without touching anything. */
+  private open(s: number, d: number): boolean {
+    for (const o of this.boats) if (o !== this.player && Math.abs(o.s - s) < 8 && Math.abs(o.d - d) < 2.6) return false;
+    for (let t = 0; t <= 3; t++) {
+      const w = at(s + t * 3, d);
+      const hull = HULL.map(([ahead, radius]) => ({ x: w.x + sin(w.h) * ahead, z: w.z - cos(w.h) * ahead, radius: radius + 0.8 }));
+      if (hull.some((c) => shore(c.x, c.z, s, c.radius))) return false;
+      for (const o of this.obstacles) {
+        const p = locateObstacle(o, this.time + t);
+        if (Math.abs(p.s - s - t * 3) > span(o) + 6) continue;
+        if (hull.some((c) => gap(o, p, c.x, c.z, c.radius) < 0)) return false;
+      }
+    }
     return true;
   }
 
@@ -282,6 +351,7 @@ export class Race {
     if (deed <= 2) this.press(deed === 1 ? -1 : 1);
     else if (deed <= 4) this.release(deed === 3 ? -1 : 1);
     else if (deed === 5) this.gas();
+    else if (deed === 7) this.free();
     else this.letGo();
   }
 
@@ -515,6 +585,8 @@ export class Race {
   private collide(dt: number) {
     const n: Contact = { nx: 0, nz: 0, depth: 0 };
     const touched = this.boats.map(() => false);
+    /** The way out, for boats that touch a bank or something moored at one. */
+    const moored = this.boats.map(() => 0);
     const poses = new Map<Obstacle, Pose>();
     const reach = (o: Obstacle, b: Boat, extra: number) => Math.abs(o.s + o.speed * this.time - b.s) < span(o) + extra;
     const pose = (o: Obstacle) => {
@@ -542,11 +614,13 @@ export class Race {
         const force = meet(b, solid(o, p));
         if (force) {
           touched[i] = true;
+          if (o.aside) moored[i] = -Math.sign(o.d);
           // Head-on against something: the water carries the boat around it, to the nearer side.
           if (b.stuck > 0.35) {
             const side = o.aside ? -Math.sign(o.d) : b.d === p.d ? -Math.sign(p.d) || 1 : Math.sign(b.d - p.d);
             const h = p.h - o.turn;
-            const speed = 2.6 * clamp((b.stuck - 0.35) * 2, 0, 1);
+            // A ship that comes the other way would carry the boat along on its bow, so the push grows.
+            const speed = 2.6 * clamp((b.stuck - 0.35) * 2, 0, 1) + 3.4 * clamp(b.stuck - 1.4, 0, 1);
             b.x += cos(h) * side * speed * dt;
             b.z += sin(h) * side * speed * dt;
             b.r = clamp(b.r + side * 1.6 * dt, -0.7, 0.7);
@@ -571,7 +645,10 @@ export class Race {
       if (far[i]) return;
       settle(b);
       const force = meet(b, (x, z, radius) => shore(x, z, b.s, radius));
-      if (force) touched[i] = true;
+      if (force) {
+        touched[i] = true;
+        moored[i] ||= b.d > 0 ? -1 : 1;
+      }
       this.hit(i, force, 'tepi', 1.1);
       settle(b);
       // Caught between a moving ship and a wall: slide out along the river.
@@ -586,7 +663,22 @@ export class Race {
         b.z -= cos(h) * way * 5 * dt;
         settle(b);
       }
-      b.stuck = touched[i] && b.u < 3.5 ? b.stuck + dt : Math.max(0, b.stuck - dt * 2);
+      // Between a bank and something that is moored there, the only way out is back first and then around it.
+      if (b.trap > 1.6) {
+        const c = slice(b.s);
+        const side = b.way * 3;
+        const back = b.rub < 0.4 ? 4 : 0.6;
+        // Paddling on would only push it in again.
+        if (b.rub < 0.4) b.u = Math.min(b.u, 1.2);
+        b.x += (cos(c.h) * side - sin(c.h) * back) * dt;
+        b.z += (sin(c.h) * side + cos(c.h) * back) * dt;
+        settle(b);
+      }
+      const slow = touched[i] && b.u < 3.5;
+      b.stuck = slow ? Math.min(2.9, b.stuck + dt) : Math.max(0, b.stuck - dt * 2);
+      b.rub = moored[i] ? 0 : b.rub + dt;
+      b.trap = b.rub < 0.4 && b.u < 3.5 ? Math.min(2.6, b.trap + dt) : Math.max(0, b.trap - dt * 0.5);
+      if (moored[i]) b.way = moored[i];
     });
   }
 

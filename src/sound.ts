@@ -287,6 +287,14 @@ export class Sound {
     this.joy = 1.6;
   }
 
+  /** Lifted out and set down in open water. */
+  rescue() {
+    if (!this.context) return;
+    const t = this.context.currentTime;
+    this.burst(t, 0.42, 0.26, 420, 1700, 'bandpass', 0.9);
+    [2, 4, 6].forEach((s, i) => this.kettle(t + 0.1 + i * 0.06, s, 0.12));
+  }
+
   whoosh() {
     if (!this.context) return;
     const t = this.context.currentTime;

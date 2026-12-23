@@ -342,6 +342,13 @@ export class Stage {
           this.bits.add('kertas', TMP, [Math.cos(a) * v, 2.6 + Math.random() * 2.4, Math.sin(a) * v], 0.6 + Math.random() * 0.3, 0.1, 0.03, colors[i % 3]);
         }
         this.ripples.add(TMP.x, TMP.z, 0.3, 2.2, 0.9, 0.9);
+      } else if (e.type === 'bebas') {
+        const b = this.race!.player;
+        this.ripples.add(e.x, e.z, 0.6, 5, 1.2, 1);
+        this.ripples.add(b.x, b.z, 0.6, 6, 1.4, 1);
+        this.shake = 0;
+        // Too far to swing over in one go.
+        if (Math.hypot(e.x - b.x, e.z - b.z) > 12) this.fresh = true;
       } else if (e.type === 'gas') {
         this.splash(e.boat, 18);
         const p = this.poses[e.boat];
@@ -438,6 +445,8 @@ export class Stage {
     this.poses = now.map((b, i) => {
       const a = this.before[i];
       const p = copy(b);
+      // Somebody was put elsewhere: do not slide there.
+      if (Math.hypot(a.x - b.x, a.z - b.z) > 2.5) return p;
       p.x = lerp(a.x, b.x, mix);
       p.z = lerp(a.z, b.z, mix);
       p.h = a.h + wrap(b.h - a.h) * mix;
