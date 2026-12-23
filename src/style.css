@@ -152,6 +152,8 @@ fieldset input:focus-visible + span { outline: 3px solid var(--merah); outline-o
 .setelan { display: grid; gap: 8px; }
 .cuaca span { flex-direction: column; gap: 0; padding-top: 5px; font-size: 0.95rem; min-height: 52px; }
 .cara { font-weight: 550; line-height: 1.2; text-wrap: pretty; }
+.pembuat { font-size: 1rem; font-weight: 550; line-height: 1.2; }
+.pembuat a { color: inherit; text-underline-offset: 0.2em; }
 
 /* ---------- Jelajah ---------- */
 

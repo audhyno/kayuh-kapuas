@@ -98,7 +98,8 @@ export function home(app: App, box: HTMLElement) {
             app.refresh();
           })),
     h('button.utama', { type: 'button', id: 'tombol-mulai', onclick: () => app.start(planOf()) }, 'Mulai balapan'),
-    saved.races ? null : h('p.cara', null, app.touch ? 'Ketuk kiri dan kanan layar bergantian buat mengayuh, tahan satu sisi buat belok.' : 'Tekan ← dan → bergantian buat mengayuh, tahan satu sisi buat belok. Spasi buat ngegas.'));
+    saved.races ? null : h('p.cara', null, app.touch ? 'Ketuk kiri dan kanan layar bergantian buat mengayuh, tahan satu sisi buat belok.' : 'Tekan ← dan → bergantian buat mengayuh, tahan satu sisi buat belok. Spasi buat ngegas.'),
+    h('p.pembuat', null, 'Dibuat oleh ', h('a', { href: 'https://audhyno.vercel.app', target: '_blank', rel: 'noopener' }, 'Dude Audhyno Danarto')));
   // Bring the chosen card into view without moving the page.
   const on = cards.querySelector<HTMLElement>('[aria-pressed="true"]')!;
   cards.scrollLeft = on.offsetLeft - (cards.clientWidth - on.offsetWidth) / 2;
