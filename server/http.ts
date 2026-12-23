@@ -1,9 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Store } from './db.ts';
 import { group, makeGroup } from './groups.ts';
-import { league } from './league.ts';
+import { league, people } from './league.ts';
 import { keepsake } from './saves.ts';
 import { Refusal, board, ghost, ghosts, submit } from './scores.ts';
+
+/** The lists are read again and again while somebody looks at them, so the network answers most of that. */
+const SHARED = 'public, max-age=0, s-maxage=4';
+const OWN = 'private, no-store';
 
 type Handler = (req: IncomingMessage & { body?: unknown }, res: ServerResponse) => Promise<void>;
 
@@ -46,7 +50,7 @@ export const routes = (store: Store): Record<string, Handler> => ({
   '/api/papan': handler('GET', async (_, url) => {
     const me = url.searchParams.get('me');
     // The list is the same for everyone, so the network may keep it for a moment. Somebody's own place is not.
-    return { data: await board(store, url.searchParams.get('p') ?? '', me), cache: me ? 'private, max-age=5' : 'public, max-age=0, s-maxage=10, stale-while-revalidate=60' };
+    return { data: await board(store, url.searchParams.get('p') ?? '', me), cache: me ? OWN : SHARED };
   }),
   '/api/bayangan': handler('GET', async (_, url) => {
     const p = url.searchParams.get('p') ?? '';
@@ -57,7 +61,11 @@ export const routes = (store: Store): Record<string, Handler> => ({
   '/api/liga': handler('GET', async (_, url) => {
     const me = url.searchParams.get('me');
     const k = url.searchParams.get('k');
-    return { data: await league(store, me, k === null ? null : Number(k)), cache: me ? 'private, max-age=5' : 'public, max-age=0, s-maxage=20, stale-while-revalidate=60' };
+    return { data: await league(store, me, k === null ? null : Number(k)), cache: me ? OWN : SHARED };
+  }),
+  '/api/pemain': handler('GET', async (_, url) => {
+    const me = url.searchParams.get('me');
+    return { data: await people(store, me), cache: me ? OWN : SHARED };
   }),
   '/api/grup': handler('GET POST', async (req, url) => {
     if (req.method === 'POST') return { data: await makeGroup(store, await body(req), address(req)) };

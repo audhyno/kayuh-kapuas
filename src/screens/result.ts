@@ -35,6 +35,7 @@ export function result(app: App, box: HTMLElement, o: Outcome) {
     trip ? h('div.trip', null, h('p', null, h('b', null, trip.title), stars(saved.stars[trip.id] ?? 0)), goals(trip, g.goals)) : null,
     h('p.kabar', null, notes.join(' ')),
     standings(app, o),
+    naming(app, o),
     next && g.stars && saved.stars[trip!.id] ? h('button.utama', { type: 'button', id: 'lagi', onclick: () => {
       show(next);
       app.start(tripPlan(next));
@@ -66,7 +67,7 @@ function home(app: App, o: Outcome) {
     showBoard(LEAGUE);
     app.go('juara');
   };
-  if (saved.kampung < 0) return o.counts && !o.asks ? h('button.kedua', { type: 'button', onclick: go }, 'Pilih kampung, balapanmu jadi poin Liga') : null;
+  if (saved.kampung < 0) return o.counts ? h('button.kedua', { type: 'button', onclick: go }, 'Pilih kampung, balapanmu jadi poin Liga') : null;
   if (!o.league) return null;
   const name = KAMPUNG[o.league.k].name;
   return h('button.setoran', { type: 'button', onclick: go }, h('b', null, o.league.added ? `+${o.league.added} poin` : 'Sudah penuh'), h('span', null, o.league.added ? `buat ${name}` : `Kamu sudah menyumbang ${DAY_MOST} poin hari ini`));
@@ -88,14 +89,19 @@ export function gains(g: Gain) {
       ...done.map((m) => h('li', null, icon(m.paid ? 'centang' : 'jelajah'), h('span', null, m.paid ? `Misi selesai: ${m.text}` : `${m.text}: ${m.done}/${m.goal}`)))) : null);
 }
 
+/** Whoever has no name yet is on the lists with a number, and can change that. */
+function naming(app: App, o: Outcome) {
+  if (!o.places || saved.name) return null;
+  return h('button.kedua', { type: 'button', id: 'pasang', onclick: async () => {
+    if (await app.name()) app.publish(o);
+  } }, `Kamu tampil sebagai ${o.name}. Pasang namamu`);
+}
+
 function standings(app: App, o: Outcome) {
   const open = (which: number) => {
     showBoard(which);
     app.go('juara');
   };
-  if (o.asks) return h('button.kedua', { type: 'button', id: 'pasang', onclick: async () => {
-    if (await app.name()) app.publish(o);
-  } }, 'Pasang waktumu di papan juara');
   if (!o.places) return o.why ? h('p.kecil', null, o.why) : !o.counts ? null : h('p.peringkat.tunggu', { role: 'status' }, 'Server menghitung waktumu');
   const p = o.places.find((x) => x.board !== courseBoard(o.report.course)) ?? o.places[0];
   const kind = p.board[0];

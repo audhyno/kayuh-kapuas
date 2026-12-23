@@ -124,5 +124,5 @@ export function results(app: App) {
   const left = (way: number) => (heat.gain && way > 0 ? `kurang ${Math.max(1, Math.ceil(COURSES[heat.course].length - way)).toLocaleString('id')} m` : 'belum sampai');
   const earned = heat.league[app.link.id];
   return h('div.dapat-apa', null, h('ol.urutan', null, ...order.map((s, k) => h('li', { class: s.id === app.link.id || s.mate === app.link.id ? 'aku' : '' }, h('b.nomor', null, s.time === null ? '' : k + 1), h('span.nama', null, s.name, s.id ? null : h('small', null, 'komputer')), h('span.jam', null, s.time === null ? left(s.way) : clock(s.time * 100)), h('em', null, heat.gain?.[s.i] ? `+${heat.gain[s.i]}` : '')))),
-    earned && saved.kampung >= 0 ? h('p.kecil', null, `+${earned} poin Liga buat ${KAMPUNG[saved.kampung].name}.`) : null);
+    earned ? h('p.kecil', null, saved.kampung >= 0 ? `+${earned} poin buatmu dan ${KAMPUNG[saved.kampung].name}.` : `+${earned} poin buatmu di papan Juara.`) : null);
 }

@@ -18,7 +18,7 @@ const { attach } = await import('../server/socket.ts');
 const { publicName } = await import('../server/names.ts');
 const rooms = await import('../server/room.ts');
 const { submit } = await import('../server/scores.ts');
-const { league } = await import('../server/league.ts');
+const { league, people } = await import('../server/league.ts');
 
 const store = await memory();
 /** Two servers with one database, as on Vercel when it starts a second one. */
@@ -115,6 +115,7 @@ test('broken, outdated and invented entries are refused', async () => {
 });
 
 test('names on the list stay friendly', () => {
+  assert.match(publicName('anjing', '53029ae4027c8b57'), /^Pendayung \d{4}$/);
   for (const bad of ['kontol', 'K0NT0L', 'k o n t o l', 'anjing', 'fuuuck', 'www.judi.com', '']) assert.equal(publicName(bad), 'Pendayung', bad);
   for (const good of ['Budi', 'Bang Long', 'Siti Aisyah', 'Dayang', 'Asun', '小明', 'Pengayuh']) assert.equal(publicName(good), good);
 });
@@ -129,7 +130,8 @@ test('races bring points to a kampung, once each, and not without end', async ()
   const a = await submit(store, entry(first, 21, { kampung: 5 }), 'uji', now);
   assert.deepEqual(a.league, { k: 5, added: racePoints(1, rank), today: racePoints(1, rank), week: racePoints(1, rank) });
   assert.equal((await submit(store, entry(first, 21, { kampung: 5 }), 'uji', now)).league, null, 'the same strokes counted twice');
-  assert.equal((await submit(store, entry(race(12), 22), 'uji', now)).league, null, 'points without a kampung');
+  // Without a kampung the points count for the person only.
+  assert.equal((await submit(store, entry(race(12), 22), 'uji', now)).league!.k, -1);
   // Moving house in the middle of the week does not take the points along.
   const b = await submit(store, entry(race(13), 21, { kampung: 2 }), 'uji', now);
   assert.equal(b.league!.k, 5);
@@ -151,6 +153,34 @@ test('races bring points to a kampung, once each, and not without end', async ()
   assert.deepEqual([next.teams, next.me, next.last], [[], null, { week: weekOf(now), k: 5, points: DAY_MOST, mine: { k: 5, points: DAY_MOST } }]);
   assert.equal((await get('liga?k=5')).data.top.length, 1);
   assert.ok(CUP > 0 && KAMPUNG.length === 7);
+});
+
+test('whoever finishes is on the list of the week, with one name everywhere', async () => {
+  const now = Date.now();
+  const race = (seed: number) => run(new Race({ course: 2, weather: 3, level: 1, seed }), { loose: 0.1 });
+  const first = race(71);
+  const a = await submit(store, entry(first, 31, { name: '' }), 'uji', now);
+  assert.match(a.name, /^Pendayung \d{4}$/);
+  const line = async () => (await people(store, null, now)).lines.find((l) => l.name === a.name || l.name === 'Rina');
+  const before = await line();
+  assert.deepEqual([before!.name, before!.points, before!.k], [a.name, a.league!.week, -1]);
+  // The same race sent again with a name changes the name, and nothing else.
+  const b = await submit(store, entry(first, 31, { name: 'Rina' }), 'uji', now);
+  assert.deepEqual([b.name, b.league, b.places[0].best], ['Rina', null, a.places[0].best]);
+  assert.deepEqual(await line(), { ...before!, name: 'Rina' });
+  const board = await get(`papan?p=${courseBoard(2)}`);
+  assert.ok(!board.data.lines.some((l: any) => l.name === a.name), 'the old name stayed on a board');
+  const mine = board.data.lines.find((l: any) => l.name === 'Rina');
+  assert.ok(Math.abs(mine.at - Date.now()) < 60000);
+  // The points go along to the kampung that is chosen first.
+  const c = await submit(store, entry(race(72), 31, { name: 'Rina', kampung: 4 }), 'uji', now);
+  assert.deepEqual([c.league!.k, c.league!.week], [4, a.league!.week + c.league!.added]);
+  const all = await get(`pemain?me=${mine.id}`);
+  assert.equal(all.data.lines[all.data.me.rank - 1].id, mine.id);
+  assert.equal(all.data.total, all.data.lines.length);
+  assert.match((await get('pemain')).cache!, /s-maxage=4$/);
+  assert.match(all.cache!, /no-store/);
+  assert.deepEqual((await people(store, mine.id, now + 7 * 864e5)).lines, []);
 });
 
 test('a group has its own race every week, with the ghosts of its people', async () => {
@@ -290,6 +320,24 @@ test('two people on two servers race against each other', async () => {
   b.s.close();
 });
 
+test('a race in a room brings points to somebody without a kampung', async () => {
+  const a = new Player(ports[0], { t: 'make', name: 'Wati', who: secret(41) });
+  await a.until((p) => !!p.id, 'a room');
+  a.send({ t: 'go' });
+  await a.until((p) => p.room.stage === 'muat', 'loading');
+  const no = a.room.heat!.no;
+  a.send({ t: 'ready', no });
+  await a.until((p) => p.room.stage === 'balap', 'the start');
+  // Two minutes go by.
+  await store.db.query("update ruang set data = jsonb_set(data, '{heat,startAt}', to_jsonb((data->'heat'->>'startAt')::bigint - 130000)) where kode = $1", [a.room.code]);
+  a.room.heat!.seats.forEach((_, i) => a.send({ t: 'done', no, i, w: 100 + i }));
+  await a.until((p) => p.room.stage === 'hasil', 'the result');
+  const line = (await people(store, null)).lines.find((l) => l.name === 'Wati');
+  assert.deepEqual([line?.points, line?.k], [a.room.heat!.league[a.id], -1]);
+  assert.ok(line!.points > 0);
+  a.s.close();
+});
+
 test('somebody whose signal drops comes back to the same place', async () => {
   const a = new Player(ports[0], { t: 'make', name: 'Ani' });
   await a.until((p) => !!p.id);
@@ -357,7 +405,7 @@ test('a race ends by itself, and points go to the first', () => {
 test('whoever does not make it in time still gets something', () => {
   const now = Date.now();
   const r = rooms.makeRoom('ABCD', false);
-  for (const id of ['a', 'b', 'c', 'd']) rooms.join(r, { id, secret: 's', name: id, look: [0, 0, 0, 0], points: 0, wins: 0, link: 'x', gone: null, pid: id === 'd' ? '' : `p${id}`, kampung: 3 }, now);
+  for (const id of ['a', 'b', 'c', 'd']) rooms.join(r, { id, secret: 's', name: id, look: [0, 0, 0, 0], points: 0, wins: 0, link: 'x', gone: null, pid: id === 'd' ? '' : `p${id}`, kampung: id === 'c' ? -1 : 3 }, now);
   rooms.begin(r, now);
   for (const id of ['a', 'b', 'c', 'd']) rooms.ready(r, id, 1, now);
   const at = r.heat!.startAt! + 100e3;

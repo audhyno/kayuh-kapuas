@@ -60,7 +60,7 @@ export interface Entry {
 const GRACE = 2 * 3600e3;
 
 /** Plays the strokes again, writes the time down and says where it stands. */
-export async function submit(store: Store, raw: Entry, ip: string, now = Date.now()): Promise<{ time: number; places: Placing[]; league: Earned | null }> {
+export async function submit(store: Store, raw: Entry, ip: string, now = Date.now()): Promise<{ time: number; name: string; places: Placing[]; league: Earned | null }> {
   if (raw?.v !== SIM) throw new Refusal('Game-nya sudah diperbarui. Muat ulang halaman supaya waktumu bisa dicatat.', 409);
   if (typeof raw.secret !== 'string' || !/^[\w-]{20,64}$/.test(raw.secret)) throw new Refusal('Data pemain tidak lengkap.');
   const setup = checkSetup(raw.setup);
@@ -97,7 +97,7 @@ export async function submit(store: Store, raw: Entry, ip: string, now = Date.no
   if (!race) throw new Refusal('Rekaman kayuhannya tidak sampai garis akhir.');
 
   const id = idOf(raw.secret);
-  const name = publicName(raw.name);
+  const name = publicName(raw.name, id);
   const look = checkLook(raw.look);
   look[3] = setup.kind;
   const run = race.result(name);
@@ -113,17 +113,18 @@ export async function submit(store: Store, raw: Entry, ip: string, now = Date.no
            where excluded.waktu < skor.waktu`,
           [board, id, name, run.time, JSON.stringify(look), encodeRun(run)],
         );
-      } else await q('update skor set nama = $3 where papan = $1 and pemain = $2 and nama <> $3', [board, id, name]);
+      }
       list.push({ ...(await standing(q, board, id))!, fresh });
     }
+    // One person has one name on every list, also when it was chosen after the first races.
+    await q('update skor set nama = $2 where pemain = $1 and nama <> $2', [id, name]);
+    await q('update warga set nama = $3 where pekan = $1 and pemain = $2 and nama <> $3', [weekOf(now), id, name]);
     let league: Earned | null = null;
-    if (isKampung(raw.kampung)) {
-      // The same strokes sent twice bring nothing.
-      const [first] = await q("insert into batas values ($1, 1, now() + interval '8 days') on conflict do nothing returning kunci", [`kayuh:${digest(`${JSON.stringify(setup)}${log.join()}`).slice(0, 32)}`]);
-      const rank = race.finish.filter((t, i) => i > 0 && t > 0 && t < race.finish[0]).length + 1;
-      if (first) league = await earn(q, { id, name, kampung: raw.kampung }, racePoints(setup.level, rank), now);
-    }
-    return { time: run.time, places: list, league };
+    // The same strokes sent twice bring nothing.
+    const [first] = await q("insert into batas values ($1, 1, now() + interval '8 days') on conflict do nothing returning kunci", [`kayuh:${digest(`${JSON.stringify(setup)}${log.join()}`).slice(0, 32)}`]);
+    const rank = race.finish.filter((t, i) => i > 0 && t > 0 && t < race.finish[0]).length + 1;
+    if (first) league = await earn(q, { id, name, kampung: isKampung(raw.kampung) ? raw.kampung : -1 }, racePoints(setup.level, rank), now);
+    return { time: run.time, name, places: list, league };
   });
 }
 
@@ -135,13 +136,13 @@ async function standing(q: Query, board: string, id: string): Promise<Placing | 
   return { board, rank: n.ahead + 1, total: n.total, best: me.waktu, fresh: false, next: next ? { id: next.pemain, name: next.nama, by: me.waktu - next.waktu } : null };
 }
 
-export async function board(store: Store, name: string, me: string | null): Promise<{ lines: Line[]; total: number; me: Placing | null }> {
+export async function board(store: Store, name: string, me: string | null): Promise<{ lines: (Line & { at: number })[]; total: number; me: Placing | null }> {
   if (!isBoard(name)) throw new Refusal('Papan ini tidak ada.', 404);
   return store.transaction(async (q) => {
-    const rows = await q('select pemain, nama, waktu, rupa from skor where papan = $1 order by waktu, kapan limit 50', [name]);
+    const rows = await q('select pemain, nama, waktu, rupa, kapan from skor where papan = $1 order by waktu, kapan limit 50', [name]);
     const [n] = await q('select count(*)::int as total from skor where papan = $1', [name]);
     return {
-      lines: rows.map((r) => ({ id: r.pemain, name: r.nama, time: r.waktu, look: r.rupa })),
+      lines: rows.map((r) => ({ id: r.pemain, name: r.nama, time: r.waktu, look: r.rupa, at: +r.kapan })),
       total: n.total,
       me: me && /^[0-9a-f]{16}$/.test(me) ? await standing(q, name, me) : null,
     };

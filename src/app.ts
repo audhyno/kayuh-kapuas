@@ -44,8 +44,8 @@ export interface Outcome {
   why: string;
   /** Whether this kind of race belongs on a leaderboard. */
   counts: boolean;
-  /** The leaderboard needs a name first. */
-  asks: boolean;
+  /** The name that the leaderboard shows, once the server has answered. */
+  name: string;
   /** Points for the own kampung, once the server has answered. */
   league: Earned | null;
   /** Coat of a feast that was earned with this race, or -1. */

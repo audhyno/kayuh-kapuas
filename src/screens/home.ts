@@ -8,7 +8,9 @@ import { LEVELS } from '../sim/race.ts';
 import { bestToday, save, saved } from '../store.ts';
 import { clock, dayText } from '../text.ts';
 import { LIVERIES, festCoat } from '../world/sampan.ts';
+import { PEOPLE, showBoard } from './champions.ts';
 import { boatIcon } from './garage.ts';
+import { leader } from './people.ts';
 
 export const SKIES = ['senja', 'pagi', 'hujan', 'malam', 'terik'] as const;
 export const SKY_NAMES = ['Senja', 'Pagi berkabut', 'Hujan', 'Malam', 'Matahari di atas kepala'];
@@ -98,6 +100,10 @@ export function home(app: App, box: HTMLElement) {
             app.refresh();
           })),
     h('button.utama', { type: 'button', id: 'tombol-mulai', onclick: () => app.start(planOf()) }, 'Mulai balapan'),
+    leader(() => {
+      showBoard(PEOPLE);
+      app.go('juara');
+    }),
     saved.races ? null : h('p.cara', null, app.touch ? 'Ketuk kiri dan kanan layar bergantian buat mengayuh, tahan satu sisi buat belok.' : 'Tekan ← dan → bergantian buat mengayuh, tahan satu sisi buat belok. Spasi buat ngegas.'),
     h('p.pembuat', null, 'Dibuat oleh ', h('a', { href: 'https://audhyno.vercel.app', target: '_blank', rel: 'noopener' }, 'Dude Audhyno Danarto')));
   // Bring the chosen card into view without moving the page.

@@ -6,10 +6,11 @@ const LETTERS: Record<string, string> = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's'
 
 export const PLAIN = 'Pendayung';
 
-/** Name for public lists. Links and rude words become a plain word. */
-export function publicName(raw: unknown): string {
+/** Name for public lists. Links and rude words become a plain word, with a number when it is known whose name it is. */
+export function publicName(raw: unknown, id = ''): string {
   const name = cleanName(typeof raw === 'string' ? raw : '');
-  return name && friendly(name) ? name : PLAIN;
+  if (name && friendly(name)) return name;
+  return id ? `${PLAIN} ${1000 + (parseInt(id.slice(0, 8), 16) % 9000)}` : PLAIN;
 }
 
 /** Name of a group, or nothing when it will not do. */

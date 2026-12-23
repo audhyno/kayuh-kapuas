@@ -13,6 +13,16 @@ export const dayText = (day: string) => `${Number(day.slice(8, 10))} ${MONTHS[Nu
 /** "15 sampai 21 Februari 2027". */
 export const spanText = (from: string, to: string) => `${from.slice(0, 7) === to.slice(0, 7) ? Number(from.slice(8, 10)) : dayText(from)} sampai ${dayText(to)} ${to.slice(0, 4)}`;
 
+/** How long ago something happened, in milliseconds: "12 menit lalu". */
+export function ago(ms: number): string {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return 'baru saja';
+  if (m < 60) return `${m} menit lalu`;
+  if (m < 1440) return `${Math.floor(m / 60)} jam lalu`;
+  const d = Math.floor(m / 1440);
+  return d < 60 ? `${d} hari lalu` : `${Math.floor(d / 30)} bulan lalu`;
+}
+
 /** Seconds between two times: "2,41". */
 export const gap = (hundredths: number) => `${Math.floor(Math.abs(hundredths) / 100)},${String(Math.abs(hundredths) % 100).padStart(2, '0')}`;
 

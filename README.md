@@ -15,7 +15,7 @@ Main di **https://kayuh-kapuas.vercel.app**
 - **Liga Kampung.** Enam kecamatan Pontianak dan para perantau berlomba mengumpulkan poin, ganti pemenang tiap Senin. Satu orang paling banyak menyumbang 100 poin sehari.
 - **Grup.** Satu tautan seperti `/g/ABCDE` buat satu grup WA. Lombanya ganti tiap minggu, papannya sendiri, dan bayangan sampai enam teman ikut balapan.
 - **Acara.** Pesta akhir tahun, Cap Go Meh, meriam karbit, hari tanpa bayangan, dan hari jadi Pontianak. Masing-masing punya lomba, papan, dan corak yang cuma bisa didapat di hari-hari itu.
-- **Juara.** Papan harian, mingguan, dan sepanjang masa. Bayangan siapa pun di papan bisa dilawan.
+- **Juara.** Daftar semua pemain yang finis minggu ini, sendiri atau bareng, lalu papan waktu harian, mingguan, dan sepanjang masa. Semuanya memperbarui diri tiap lima detik selama dibuka. Yang belum mengisi nama tampil sebagai Pendayung dengan nomor. Bayangan siapa pun di papan waktu bisa dilawan.
 - **Tantangan hari ini.** Rute, cuaca, dan rintangannya sama untuk semua orang, ganti tiap tengah malam WIB.
 - **Jelajah.** 18 balapan dalam tiga bab, 54 bintang, dan tiga lawan khusus: Bang Long, Kak Ngah, dan Datok Kapuas.
 - **Sampan.** 12 corak dan 5 corak acara, 5 topi, 4 jejak air, dan 4 jenis perahu yang beda laju, belok, dan tenaganya. Belinya pakai jeruk yang dipungut di sungai; tidak ada yang dijual pakai uang.
@@ -64,14 +64,14 @@ Di Vercel, papan juara dan ruang memakai Postgres dari Neon (`DATABASE_URL` dan 
 | `src/net.ts`, `src/online.ts`, `src/cloud.ts` | Sambungan ke server, balapan bareng, dan cadangan progres. |
 | `src/league.ts` | Daftar kampung dan hitungan poin Liga, dipakai halaman dan server. |
 | `src/main.ts`, `src/ui.ts`, `src/sound.ts` | Jalannya game, tampilan saat balapan, dan suara (semuanya dibuat Web Audio). |
-| `server`, `api` | Papan juara, ruang, liga, grup, dan cadangan progres. |
+| `server`, `api` | Papan juara, daftar pemain, ruang, liga, grup, dan cadangan progres. |
 | `scripts` | `tune.mjs` menyimulasikan balapan, `shot.mjs` memotret game, `images.mjs` membuat ikon dan gambar pratinjau tautan. |
 
 ## Waktu di papan juara dihitung server
 
 Browser tidak mengirim waktu, tapi rekaman kayuhannya. Server menjalankan balapan yang sama dengan kayuhan itu dan mengambil waktunya dari sana. Supaya hasilnya persis sama di semua browser, mesin balap memakai fungsi sin, cos, dan kawan-kawannya sendiri (`src/sim/math.ts`). Kalau mesin balap berubah, halaman versi lama diminta muat ulang sebelum waktunya diterima.
 
-Di balapan bareng, tiap HP menghitung sampannya sendiri dan mengabarkan posisinya sekitar sepuluh kali sedetik. Hasil di ruang tidak masuk papan juara, tapi poinnya masuk Liga Kampung.
+Di balapan bareng, tiap HP menghitung sampannya sendiri dan mengabarkan posisinya sekitar sepuluh kali sedetik. Waktu di ruang tidak masuk papan waktu, karena lawan dan cuacanya beda-beda, tapi poinnya masuk daftar pemain dan Liga Kampung.
 
 Di sampan berdua, tiap HP menghitung sampan yang sama. Kayuhan dikirim ke teman satu sampan bersama jam kejadiannya, jadi kayuhan yang terlambat sampai tetap dinilai menurut waktu kayuhnya. Kapten mengabarkan posisi sampan, dan HP satunya pelan-pelan menyesuaikan. `tests/duo.test.ts` mencobanya dengan jeda jaringan sampai 160 milidetik.
 

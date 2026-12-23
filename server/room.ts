@@ -213,7 +213,7 @@ export function earnings(r: Room): { m: Member; points: number }[] {
   const h = r.heat;
   if (!h?.gain) return [];
   const crews = h.seats.flatMap((s, i) => [s.id, s.mate].filter(Boolean).map((id) => ({ m: find(r, id!), points: h.gain![i] })));
-  return crews.filter((c): c is { m: Member; points: number } => !!c.m && c.points > 0 && !!c.m.pid && c.m.kampung >= 0).map((c) => ({ m: c.m, points: roomPoints(c.points, crews.length) }));
+  return crews.filter((c): c is { m: Member; points: number } => !!c.m && c.points > 0 && !!c.m.pid).map((c) => ({ m: c.m, points: roomPoints(c.points, crews.length) }));
 }
 
 /** When `advance` has something to do next. */

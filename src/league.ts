@@ -27,6 +27,14 @@ export interface LeagueLine {
   points: number;
   people: number;
 }
+/** Everybody's points of this week. */
+export interface People {
+  week: string;
+  /** `k` is the kampung, or -1. */
+  lines: { id: string; name: string; points: number; k: number }[];
+  total: number;
+  me: { rank: number; points: number } | null;
+}
 export interface League {
   week: string;
   teams: LeagueLine[];

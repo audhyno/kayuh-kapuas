@@ -324,8 +324,8 @@ function finish() {
   }
   save();
   const counts = !race.setup.assist && (['hari', 'grup', 'acara'].includes(p.mode) || (free && official(race.setup)));
-  outcome = { plan: p, report: r, gain, run, before, record: record && !race.setup.assist, places: null, league: null, prize, counts, asks: counts && !saved.name, why: counts || p.mode === 'jelajah' ? '' : race.setup.assist ? 'Kayuh otomatis menyala, jadi waktu ini tidak masuk papan juara.' : `Papan juara ${course.name} dihitung waktu cuacanya ${['senja', 'pagi', 'hujan', 'malam'][course.weather]}.` };
-  if (counts && saved.name) publish(outcome);
+  outcome = { plan: p, report: r, gain, run, before, record: record && !race.setup.assist, places: null, league: null, prize, counts, name: '', why: counts || p.mode === 'jelajah' ? '' : race.setup.assist ? 'Kayuh otomatis menyala, jadi waktu ini tidak masuk papan juara.' : `Papan juara ${course.name} dihitung waktu cuacanya ${['senja', 'pagi', 'hujan', 'malam'][course.weather]}.` };
+  if (counts) publish(outcome);
   show('hasil');
   box.scrollTop = 0;
   draw();
@@ -335,14 +335,15 @@ function finish() {
 
 /** Sends the strokes of a race; the server works out the time. */
 function publish(o: Outcome) {
-  o.asks = false;
   const again = () => {
     if (outcome === o && screen === 'hasil') draw();
   };
   submit({ setup: race.setup, log: encodeLog(race.log), day: o.plan?.day, fest: o.plan?.fest?.id, group: o.plan?.group?.code, week: o.plan?.week }).then(
     (sent) => {
       o.places = sent.places;
-      o.league = sent.league;
+      o.name = sent.name;
+      // The same race sent again, with a name, brings no points a second time.
+      o.league = sent.league ?? o.league;
       forget();
       stale();
       again();

@@ -10,6 +10,7 @@ create table if not exists skor (
   primary key (papan, pemain)
 );
 create index if not exists skor_urut on skor (papan, waktu, kapan);
+create index if not exists skor_pemain on skor (pemain);
 create table if not exists ruang (
   kode text primary key,
   data jsonb not null,

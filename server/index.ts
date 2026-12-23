@@ -10,6 +10,7 @@ export const score = all['/api/skor'];
 export const list = all['/api/papan'];
 export const ghost = all['/api/bayangan'];
 export const league = all['/api/liga'];
+export const people = all['/api/pemain'];
 export const group = all['/api/grup'];
 export const save = all['/api/simpan'];
 

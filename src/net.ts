@@ -1,4 +1,4 @@
-import type { League } from './league.ts';
+import type { League, People } from './league.ts';
 import type { Line, Placing } from './sim/boards.ts';
 import type { RoomView } from './sim/lobby.ts';
 import type { Earned } from '../server/league.ts';
@@ -39,7 +39,8 @@ export const myId = () =>
     .catch(() => ''));
 
 export interface Board {
-  lines: Line[];
+  /** `at` is when the time was set. */
+  lines: (Line & { at?: number })[];
   total: number;
   me: Placing | null;
 }
@@ -62,6 +63,13 @@ export interface Shade {
 /** A handful of people to race against, close to the own time. */
 export const ghosts = async (name: string) => (await ask<{ list: Shade[] }>(`bayangan?p=${encodeURIComponent(name)}&me=${await myId()}`)).list;
 export const league = async (k: number | null) => ask<League>(`liga?me=${await myId()}${k === null ? '' : `&k=${k}`}`);
+/** Everybody who finished a race this week. */
+export async function people(): Promise<People> {
+  const list = await ask<People>('pemain');
+  const me = await myId();
+  if (me && list.total > list.lines.length && !list.lines.some((l) => l.id === me)) return ask<People>(`pemain?me=${me}`);
+  return list;
+}
 export interface Group {
   code: string;
   name: string;
@@ -71,7 +79,7 @@ export interface Group {
 export const group = (code: string) => ask<Group>(`grup?k=${encodeURIComponent(code)}`);
 export const makeGroup = (name: string) => ask<Group>('grup', { name });
 
-export type Sent = { time: number; places: Placing[]; league: Earned | null };
+export type Sent = { time: number; name: string; places: Placing[]; league: Earned | null };
 const send = (e: Entry) => ask<Sent>('skor', { ...e, secret: saved.secret, name: saved.name, look: saved.look, kampung: saved.kampung });
 
 /** Sends a race to the leaderboard. Without a connection it waits in this browser for the next time. */
